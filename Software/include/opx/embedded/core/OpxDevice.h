@@ -319,14 +319,14 @@ private:
   ConnectionLostHandler connectionLostCallback = nullptr;
 
   // Protocol-level command hooks
-  ProtocolCommandHook _discoverHook = nullptr;
-  void *_discoverHookCtx = nullptr;
-  ProtocolCommandHook _announceHook = nullptr;
-  void *_announceHookCtx = nullptr;
-  ProtocolCommandHook _heartbeatHook = nullptr;
-  void *_heartbeatHookCtx = nullptr;
-  ProtocolCommandHook _heartbeatAckHook = nullptr;
-  void *_heartbeatAckHookCtx = nullptr;
+  ProtocolCommandHook discoverHook = nullptr;
+  void *discoverHookContext = nullptr;
+  ProtocolCommandHook announceHook = nullptr;
+  void *announceHookContext = nullptr;
+  ProtocolCommandHook heartbeatHook = nullptr;
+  void *heartbeatHookContext = nullptr;
+  ProtocolCommandHook heartbeatAckHook = nullptr;
+  void *heartbeatAckHookContext = nullptr;
 
   // ── Static protocol bridges (CommunicationManager callbacks) ──────────────
   static void commandBridge(const Command &cmd, const uint8_t &seqNum,
@@ -393,20 +393,20 @@ bool OpxDevice::beginSerial(SerialType &serial, uint32_t baud,
 // time. The Arduino build system compiles library .cpp files separately and
 // does not see defines from the sketch.
 inline void OpxDevice::onDiscover(ProtocolCommandHook h, void *c) {
-  _discoverHook = h;
-  _discoverHookCtx = c;
+  discoverHook = h;
+  discoverHookContext = c;
 }
 inline void OpxDevice::onAnnounce(ProtocolCommandHook h, void *c) {
-  _announceHook = h;
-  _announceHookCtx = c;
+  announceHook = h;
+  announceHookContext = c;
 }
 inline void OpxDevice::onHeartbeat(ProtocolCommandHook h, void *c) {
-  _heartbeatHook = h;
-  _heartbeatHookCtx = c;
+  heartbeatHook = h;
+  heartbeatHookContext = c;
 }
 inline void OpxDevice::onHeartbeatAck(ProtocolCommandHook h, void *c) {
-  _heartbeatAckHook = h;
-  _heartbeatAckHookCtx = c;
+  heartbeatAckHook = h;
+  heartbeatAckHookContext = c;
 }
 
 // ── OPX_CDNC_MASTER inline definitions ───────────────────────────────────────

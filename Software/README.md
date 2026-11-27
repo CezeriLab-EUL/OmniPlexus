@@ -93,4 +93,4 @@ python generate_for_arduino.py --manifests-folder manifests/
 
 ## License
 
-MIT License — see [LICENSE](../LICENSE-SOFTWARE) for details.
+Mozilla Public License 2.0 (MPL-2.0) — see [LICENSE.txt](LICENSE.txt) for details.

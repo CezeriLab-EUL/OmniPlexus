@@ -352,6 +352,7 @@ public:
     MutexGuard guard(sendMutex);
     if (!encoder || !transportManager) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
+      return false;
     }
     const SerializedData frame = encoder->serializeSetting(setting);
     if (frame.size == 0) {

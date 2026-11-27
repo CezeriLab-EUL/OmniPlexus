@@ -542,9 +542,6 @@ uint8_t OpxDevice::extractTypeShift(const RawData &frame) {
   }
   default:
     return 0xFF;
-#include "opx/embedded/core/OpxDevice.h"
-#include "opx/shared/constants/ProtocolConstants.h" // IWYU pragma: keep
-#include "opx/shared/core/Config.h"                 // IWYU pragma: keep
   }
 }
 
@@ -760,16 +757,16 @@ void OpxDevice::commandBridge(const Command &cmd, const uint8_t &seqNum,
 
   if (cmd.commandType == ProtocolConstants::DISCOVER_COMMAND) {
     device->announce();
-    if (device->_discoverHook)
-      device->_discoverHook(cmd, sourceTransportID, device->_discoverHookCtx);
+    if (device->discoverHook)
+      device->discoverHook(cmd, sourceTransportID, device->discoverHookContext);
     return;
   }
 
   if (cmd.commandType == ProtocolConstants::ANNOUNCE_COMMAND) {
     const uint8_t peerTypeShift = static_cast<uint8_t>(cmd.params[0]);
     device->deviceRegistry.handleAnnounce(peerTypeShift, sourceTransportID);
-    if (device->_announceHook)
-      device->_announceHook(cmd, sourceTransportID, device->_announceHookCtx);
+    if (device->announceHook)
+      device->announceHook(cmd, sourceTransportID, device->announceHookContext);
     return;
   }
 
@@ -788,8 +785,9 @@ void OpxDevice::commandBridge(const Command &cmd, const uint8_t &seqNum,
     ack.params[0] = device->ownTypeShift;
     if (device->cm)
       device->cm->dispatch(ack, sourceTransportID);
-    if (device->_heartbeatHook)
-      device->_heartbeatHook(cmd, sourceTransportID, device->_heartbeatHookCtx);
+    if (device->heartbeatHook)
+      device->heartbeatHook(cmd, sourceTransportID,
+                            device->heartbeatHookContext);
     return;
   }
 
@@ -797,9 +795,9 @@ void OpxDevice::commandBridge(const Command &cmd, const uint8_t &seqNum,
     const uint8_t peerTypeShift = static_cast<uint8_t>(cmd.params[0]);
     device->deviceRegistry.markAlive(peerTypeShift);
     device->connectionLost = false;
-    if (device->_heartbeatAckHook)
-      device->_heartbeatAckHook(cmd, sourceTransportID,
-                                device->_heartbeatAckHookCtx);
+    if (device->heartbeatAckHook)
+      device->heartbeatAckHook(cmd, sourceTransportID,
+                               device->heartbeatAckHookContext);
     return;
   }
 
