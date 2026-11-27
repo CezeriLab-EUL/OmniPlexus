@@ -78,6 +78,7 @@ constexpr bool isValidFrameType(const uint8_t header) {
 
 constexpr bool isProtocolLevelCommand(uint16_t cmdType) {
   return cmdType == GET_ALL_SETTINGS_COMMAND || cmdType == DISCOVER_COMMAND ||
-         cmdType == ANNOUNCE_COMMAND || cmdType == HEARTBEAT_COMMAND;
+         cmdType == ANNOUNCE_COMMAND || cmdType == HEARTBEAT_COMMAND ||
+         cmdType == HEARTBEAT_ACK;
 }
 } // namespace ProtocolConstants
