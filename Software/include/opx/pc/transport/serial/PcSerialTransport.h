@@ -8,97 +8,73 @@
 
 #ifndef OPX_TARGET_EMBEDDED
 
-#ifndef _WIN32
-#include <sys/ioctl.h>
-#else
-#include <windows.h>
-#endif
-
 #include "opx/shared/transport/AbstractTransport.h"
-#include <boost/asio.hpp>
+#include <memory>
+#include <string>
 
+/**
+ * @brief Serial-port transport for PC hosts (Windows, Linux, macOS).
+ *
+ * Opens a serial port with the given name and baud rate, using 8 data bits,
+ * 1 stop bit, no parity and no flow control. The Boost.Asio port lives in a
+ * private Impl struct, so this header does not include Boost or
+ * <windows.h>.
+ */
 class PcSerialTransport : public AbstractTransport {
 private:
-  boost::asio::io_context ioContext;
-  boost::asio::serial_port serialPort;
+  struct Impl;
+  std::unique_ptr<Impl> impl;
 
   uint8_t stagingBuffer[ProtocolConstants::MAX_FRAME_SIZE];
   uint16_t stagingHead = 0;
   uint16_t stagingTail = 0;
 
 public:
-  PcSerialTransport(const std::string &portName, uint32_t baudRate)
-      : serialPort(ioContext) {
-    serialPort.open(portName);
-    serialPort.set_option(boost::asio::serial_port_base::baud_rate(baudRate));
-    serialPort.set_option(boost::asio::serial_port_base::character_size(8));
-    serialPort.set_option(boost::asio::serial_port_base::stop_bits(
-        boost::asio::serial_port_base::stop_bits::one));
-    serialPort.set_option(boost::asio::serial_port_base::parity(
-        boost::asio::serial_port_base::parity::none));
-    serialPort.set_option(boost::asio::serial_port_base::flow_control(
-        boost::asio::serial_port_base::flow_control::none));
-  }
+  /**
+   * @brief Opens and configures the serial port.
+   *
+   * @param portName Port to open, e.g. "COM3" on Windows or "/dev/ttyUSB0"
+   *                 on Linux.
+   * @param baudRate Baud rate, e.g. 115200.
+   * @throws boost::system::system_error if the port cannot be opened or
+   *         configured (it does not exist, is already in use, or the
+   *         settings are rejected).
+   */
+  PcSerialTransport(const std::string &portName, uint32_t baudRate);
 
-  ~PcSerialTransport() {
-    if (serialPort.is_open()) {
-      serialPort.close();
-    }
-  }
+  /**
+   * @brief Closes the serial port if it is open.
+   */
+  ~PcSerialTransport() override;
 
-  bool send(const SerializedData &data) override {
-    boost::system::error_code ec;
-    const size_t bytesWritten = boost::asio::write(
-        serialPort, boost::asio::buffer(data.data, data.size), ec);
-
-    if (ec) {
-      return false;
-    }
-
-    return bytesWritten == data.size;
-  }
+  /**
+   * @brief Writes a serialized frame to the serial port, blocking until done.
+   *
+   * @param data The frame to send.
+   * @return true if every byte was written; false on a write error or a
+   *         short write.
+   */
+  bool send(const SerializedData &data) override;
 
 protected:
-  uint16_t bytesAvailable() override {
-    if (stagingHead < stagingTail) {
-      return stagingTail - stagingHead;
-    }
+  /**
+   * @brief Returns how many received bytes can be read with readByte().
+   *
+   * Returns the bytes left in the staging buffer if there are any. Otherwise
+   * asks the OS how many bytes are waiting and reads up to one frame's worth
+   * into the staging buffer without blocking.
+   *
+   * @return Number of bytes available; 0 if none or on a read error.
+   */
+  uint16_t bytesAvailable() override;
 
-    stagingHead = 0;
-    stagingTail = 0;
-
-    boost::asio::serial_port::native_handle_type handle =
-        serialPort.native_handle();
-    int bytesReady = 0;
-
-#ifdef _WIN32
-    COMSTAT comStat;
-    DWORD errors;
-    if (clearCommError(handle, &errors, &comStat)) {
-      bytesReady = static_cast<int>(comStat.cbInQue);
-    }
-#else
-    if (ioctl(handle, FIONREAD, &bytesReady) < 0) {
-      bytesReady = 0;
-    }
-#endif
-    if (bytesReady <= 0)
-      return 0;
-
-    const size_t toRead =
-        std::min(static_cast<size_t>(bytesReady), sizeof(stagingBuffer));
-
-    boost::system::error_code ec;
-    const size_t bytesRead =
-        serialPort.read_some(boost::asio::buffer(stagingBuffer, toRead), ec);
-
-    if (ec || bytesRead == 0)
-      return 0;
-
-    stagingTail = static_cast<uint16_t>(bytesRead);
-    return stagingTail;
-  }
-
+  /**
+   * @brief Returns the next byte from the staging buffer.
+   *
+   * Only call this after bytesAvailable() has returned a non-zero count.
+   *
+   * @return The next received byte.
+   */
   uint8_t readByte() override { return stagingBuffer[stagingHead++]; }
 };
 #endif

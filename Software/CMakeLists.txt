@@ -73,10 +73,16 @@ add_custom_target(GenerateCommands ALL
 
 add_library(OmniPlexus
         src/pc/OpxSession.cpp
+        src/pc/transport/serial/PcSerialTransport.cpp
         src/embedded/OpxDevice.cpp
         src/autogen/pc/CommandRegistry.cpp
         include/opx/embedded/transport/http/types.h
 )
+
+if(WIN32)
+  target_compile_definitions(OmniPlexus PRIVATE
+    WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
+endif()
 
 add_custom_target(SyncArduinoLibrary
         COMMAND ${CMAKE_COMMAND} -E rm -rf
