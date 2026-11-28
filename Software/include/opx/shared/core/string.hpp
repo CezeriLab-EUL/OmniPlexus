@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "opx/shared/core/Config.h"
+#include "opx/shared/utils/Logger.h"
 
 // 1. Conditionally include PC/C++20 headers
 #ifndef OPX_FRAMEWORK_ARDUINO
@@ -28,13 +29,6 @@
 // 3. Arduino Checks
 #if defined(OPX_FRAMEWORK_ARDUINO)
 #include <Arduino.h>
-#endif
-
-// 4. Macro to handle printing errors cross-platform
-#if defined(OPX_FRAMEWORK_ARDUINO)
-#define PRINT_WARNING(msg) if(Serial) Serial.println(msg)
-#else
-#define PRINT_WARNING(msg) printf("%s\n", msg)
 #endif
 
 class string_view { 
@@ -68,7 +62,7 @@ public:
     
     char at(size_t index) const {
         if (index >= m_len) {
-            PRINT_WARNING("ERROR: Index out of bounds!");
+            LOG(LogLevel::OP_ERROR, "string: index out of bounds");
             return '\0'; 
         }
         return m_data[index];
@@ -177,7 +171,7 @@ class string : public string_view {
             size_t to_copy = (str_len < available_space) ? str_len : available_space;
             
             if (str_len > available_space) {
-                PRINT_WARNING("WARNING: Truncating string append.");
+                LOG(LogLevel::OP_WARNING, "string: truncating append");
             }
             
             memcpy(buffer + m_len, str, to_copy);
@@ -310,7 +304,7 @@ class string : public string_view {
 
         char& at(size_t index) {
             if (index >= m_len) {
-                PRINT_WARNING("ERROR: Index out of bounds!");
+                LOG(LogLevel::OP_ERROR, "string: index out of bounds");
                 return buffer[m_len > 0 ? m_len - 1 : 0]; 
             }
             return buffer[index];
@@ -330,7 +324,7 @@ class string : public string_view {
                 buffer[m_len] = '\0';
                 sync_view();
             } else {
-                PRINT_WARNING("CRITICAL ERROR: Buffer is NULL in operator=");
+                LOG(LogLevel::OP_ERROR, "string: buffer is NULL in operator=");
             }
             return *this;
         }
@@ -429,7 +423,7 @@ class FixedString : public string {
         FixedString(const char* buffer, size_t len) : string(N, storage) {
             size_t to_copy = (len < N) ? len : N;
             if (len > N) {
-                PRINT_WARNING("WARNING: Truncating string initialization.");
+                LOG(LogLevel::OP_WARNING, "string: truncating initialization");
             }
             if (buffer && to_copy > 0) {
                 memcpy(storage, buffer, to_copy);

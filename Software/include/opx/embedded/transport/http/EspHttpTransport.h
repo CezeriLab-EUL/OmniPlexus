@@ -196,13 +196,8 @@ public:
 private:
   void handlePostRequest() {
     String contentLengthStr = server->header("Content-Length");
-    Serial.print("Expected: ");
-    Serial.print(contentLengthStr);
-    Serial.print(" Got: ");
-    Serial.println(slot.size);
     if (contentLengthStr.length() != 0) {
       int expectedSize = contentLengthStr.toInt();
-      Serial.println(expectedSize);
       if (slot.size == 0 || slot.size != expectedSize) {
         LOG(LogLevel::OP_WARNING,
             "HTTP SERVER: received POST with unexpected size");
