@@ -13,17 +13,17 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
-#ifndef WIFI_ROLE_DEFINED
-#define WIFI_ROLE_DEFINED
-enum class WiFiRole : uint8_t { CLIENT, SERVER };
+#ifndef TCP_ROLE_DEFINED
+#define TCP_ROLE_DEFINED
+enum class TcpRole : uint8_t { CLIENT, SERVER };
 #endif
 
-class EspWiFiTransport : public AbstractTransport, public IConnectable {
+class EspTcpTransport : public AbstractTransport, public IConnectable {
 public:
   using DisconnectCallback = void (*)(void *context);
 
 private:
-  WiFiRole role;
+  TcpRole role;
   WiFiServer *server = nullptr;
   WiFiClient client;
   bool clientConnected = false;
@@ -41,48 +41,48 @@ private:
 
   void handleDisconnect() {
     clientConnected = false;
-    LOG(LogLevel::OP_WARNING, "WiFi transport: Client disconnected");
+    LOG(LogLevel::OP_WARNING, "TCP transport: Client disconnected");
     if (disconnectCb) {
       disconnectCb(disconnectCbContext);
     }
-    if (role == WiFiRole::CLIENT) {
-      LOG(LogLevel::OP_INFO, "WiFi transport: attempting reconnect...");
+    if (role == TcpRole::CLIENT) {
+      LOG(LogLevel::OP_INFO, "TCP transport: attempting reconnect...");
       client = WiFiClient(); // reset the client object
       if (client.connect(targetHost, targetPort)) {
         clientConnected = true;
-        LOG(LogLevel::OP_INFO, "WiFi transport: reconnected successfully");
+        LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
       } else {
         LOG(LogLevel::OP_WARNING,
-            "WiFi transport: reconnect failed, will retry next accumulate()");
+            "TCP transport: reconnect failed, will retry next accumulate()");
       }
     }
   }
 
 public:
-  explicit EspWiFiTransport(uint16_t port) : role(WiFiRole::SERVER) {
+  explicit EspTcpTransport(uint16_t port) : role(TcpRole::SERVER) {
     server = new WiFiServer(port);
     server->begin();
     LOG(LogLevel::OP_INFO,
-        "WiFi transport: server started and listening for connections");
+        "TCP transport: server started and listening for connections");
   }
 
-  EspWiFiTransport(const char *host, uint16_t port,
+  EspTcpTransport(const char *host, uint16_t port,
                    uint8_t maxReconnectAttempts = 5,
                    uint32_t reconnectDelayMs = 2000)
-      : role(WiFiRole::CLIENT), targetHost(host), targetPort(port),
+      : role(TcpRole::CLIENT), targetHost(host), targetPort(port),
         maxReconnectAttempts(maxReconnectAttempts),
         reconnectDelayMs(reconnectDelayMs) {
     if (client.connect(targetHost, targetPort)) {
       clientConnected = true;
       reconnectAttempts = 0;
-      LOG(LogLevel::OP_INFO, "WiFi transport: connected to the server");
+      LOG(LogLevel::OP_INFO, "TCP transport: connected to the server");
     } else {
       LOG(LogLevel::OP_ERROR,
-          "WiFi transport: failed to connect to the server. Will retry");
+          "TCP transport: failed to connect to the server. Will retry");
     }
   }
 
-  ~EspWiFiTransport() {
+  ~EspTcpTransport() {
     if (client) {
       client.stop();
     }
@@ -103,14 +103,14 @@ public:
   bool send(const SerializedData &data) override {
     if (!clientConnected) {
       LOG(LogLevel::OP_WARNING,
-          "WiFi transport: no client connected, cannot send data");
+          "TCP transport: no client connected, cannot send data");
       return false;
     }
 
     const size_t bytesWritten = client.write(data.data, data.size);
 
     if (bytesWritten != data.size) {
-      LOG(LogLevel::OP_ERROR, "WiFi transport: failed to send all data");
+      LOG(LogLevel::OP_ERROR, "TCP transport: failed to send all data");
       return false;
     }
 
@@ -118,17 +118,17 @@ public:
   }
 
   void accumulate() override {
-    if (role == WiFiRole::SERVER && !clientConnected) {
+    if (role == TcpRole::SERVER && !clientConnected) {
       WiFiClient incoming = server->available();
       if (incoming) {
         client = incoming;
         clientConnected = true;
-        LOG(LogLevel::OP_INFO, "WiFi transport: client connected");
+        LOG(LogLevel::OP_INFO, "TCP transport: client connected");
       }
       return;
     }
 
-    if (role == WiFiRole::CLIENT && !clientConnected) {
+    if (role == TcpRole::CLIENT && !clientConnected) {
       if (giveUp)
         return;
 
@@ -140,12 +140,12 @@ public:
       reconnectAttempts++;
 
       LOG(LogLevel::OP_WARNING,
-          "WiFi transport: attempting reconnect to the server...");
+          "TCP transport: attempting reconnect to the server...");
 
       if (reconnectAttempts > maxReconnectAttempts) {
         giveUp = true;
         LOG(LogLevel::OP_ERROR,
-            "WiFi transport: failed to reconnect, giving up");
+            "TCP transport: failed to reconnect, giving up");
         return;
       }
 
@@ -154,9 +154,9 @@ public:
         clientConnected = true;
         reconnectAttempts = 0; // reset on successful reconnect
         giveUp = false;
-        LOG(LogLevel::OP_INFO, "WiFi transport: reconnected successfully");
+        LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
       } else {
-        LOG(LogLevel::OP_WARNING, "WiFi transport: reconnect attempt failed");
+        LOG(LogLevel::OP_WARNING, "TCP transport: reconnect attempt failed");
       }
 
       return;

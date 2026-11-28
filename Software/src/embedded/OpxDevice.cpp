@@ -78,14 +78,15 @@ void OpxDevice::ensureListenTaskStarted(uint32_t stackSize) {
 #endif
 
 #ifdef OPX_TARGET_ESP32
-bool OpxDevice::beginWiFi(uint16_t port, uint8_t instance, uint32_t stackSize) {
+bool OpxDevice::beginTcpServer(uint16_t port, uint8_t instance,
+                               uint32_t stackSize) {
   const uint8_t id =
-      opxComposeTransportID(OpxDeviceTransportCategory::OPX_WIFI, instance);
+      opxComposeTransportID(OpxDeviceTransportCategory::OPX_TCP, instance);
   if (slotOccupied(id)) {
-    LOG(LogLevel::OP_WARNING, "OpxDevice: WIFI slot already occupied.");
+    LOG(LogLevel::OP_WARNING, "OpxDevice: TCP slot already occupied.");
     return false;
   }
-  auto *transport = new EspWiFiTransport(port);
+  auto *transport = new EspTcpTransport(port);
   if (!addTransport(transport, id, transport))
     return false;
   ensureListenTaskStarted(stackSize);
@@ -124,26 +125,22 @@ bool OpxDevice::beginHttpClient(const char *host, uint16_t port,
   return addTransport(transport, id);
 }
 
-bool OpxDevice::connectWiFi(const char *host, uint16_t port,
-                            uint8_t maxReconnectAttempts,
-                            uint32_t reconnectDelayMs, uint8_t instance,
-                            uint32_t stackSize) {
+bool OpxDevice::beginTcpClient(const char *host, uint16_t port,
+                               uint8_t maxReconnectAttempts,
+                               uint32_t reconnectDelayMs, uint8_t instance,
+                               uint32_t stackSize) {
   const uint8_t id =
-      opxComposeTransportID(OpxDeviceTransportCategory::OPX_WIFI, instance);
+      opxComposeTransportID(OpxDeviceTransportCategory::OPX_TCP, instance);
   if (slotOccupied(id)) {
-    LOG(LogLevel::OP_WARNING, "OpxDevice: WIFI slot already occupied.");
+    LOG(LogLevel::OP_WARNING, "OpxDevice: TCP slot already occupied.");
     return false;
   }
   auto *transport =
-      new EspWiFiTransport(host, port, maxReconnectAttempts, reconnectDelayMs);
+      new EspTcpTransport(host, port, maxReconnectAttempts, reconnectDelayMs);
   if (!addTransport(transport, id, transport))
     return false;
   ensureListenTaskStarted(stackSize);
   return true;
-}
-
-bool OpxDevice::connectHttp(const char *host, uint16_t port, uint8_t instance) {
-  return beginHttpClient(host, port, instance);
 }
 #endif // OPX_TARGET_ESP32
 

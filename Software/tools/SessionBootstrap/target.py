@@ -1,12 +1,12 @@
 #
 # Target selection and per-target capabilities.
 #
-# - esp32: beginWiFi/beginHttpServer/beginHttpClient/connectWiFi are all
-#   wrapped in `#if OPX_TARGET_ESP32` in OpxDevice.h. avr doesn't get
+# - esp32: beginTcpServer/beginHttpServer/beginHttpClient/beginTcpClient
+#   are all wrapped in `#if OPX_TARGET_ESP32` in OpxDevice.h. avr doesn't get
 #   those methods at all — not disabled, they simply don't exist in the
 #   compiled class for that target.
-# - pc: OpxSession compiles connectWiFi/connectSerial/connectHttp/
-#   beginWiFi/beginHttpServer unconditionally (guarded only by
+# - pc: OpxSession compiles beginTcpClient/beginSerial/beginHttpClient/
+#   beginTcpServer/beginHttpServer unconditionally (guarded only by
 #   `#ifndef OPX_TARGET_EMBEDDED` at the class level).
 #
 
@@ -22,9 +22,9 @@ TARGET_DEVICE_CLASS = {
 }
 
 TARGET_TRANSPORT_CATEGORIES = {
-    "esp32": ["wifi", "serial", "http"],
+    "esp32": ["tcp", "serial", "http"],
     "avr": ["serial"],
-    "pc": ["wifi", "serial", "http"],
+    "pc": ["tcp", "serial", "http"],
 }
 
 

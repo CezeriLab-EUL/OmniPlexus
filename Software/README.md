@@ -7,7 +7,7 @@ each other.
 
 **Supported targets:** ESP32 · Arduino (AVR) · STM32 · CH32 · PC (Linux / macOS / Windows)
 
-**Supported transports:** WiFi (TCP) · Serial · HTTP · CDnC (custom parallel bus)
+**Supported transports:** TCP (over WiFi) · Serial · HTTP · CDnC (custom parallel bus)
 
 ---
 
@@ -37,7 +37,7 @@ OmniPlexus generator reads your manifests and produces C++ glue code
 automatically. On the microcontroller side you include the generated files
 and call `OpxDevice` to handle communication. On the PC side you use
 `OpxSession` and generated controller classes to send commands and receive
-telemetry over WiFi, Serial, or any other supported transport. If you'd
+telemetry over TCP, Serial, or any other supported transport. If you'd
 rather not hand-write your setup code either, **SessionBootstrap** generates
 a starting-point sketch or PC application for you interactively.
 

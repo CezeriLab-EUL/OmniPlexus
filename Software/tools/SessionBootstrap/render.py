@@ -6,31 +6,31 @@
 #
 # Both paths below are grounded in verified, compiled source:
 # - embedded (OpxDevice, esp32/avr): includes the asymmetric stack_size
-#   handling (WiFi server+client and HTTP server take it; HTTP client
+#   handling (TCP server+client and HTTP server take it; HTTP client
 #   does not, since it never starts the ESP32 listen task).
 # - pc (OpxSession): note it has NO stack_size anywhere (std::thread, not
 #   FreeRTOS), NO forwardBetween() at all (gated in forwarding.py, not
 #   here — see its device_class check), and its callback types are
 #   std::function-based with no void* context parameter, unlike
-#   OpxDevice's C-style function pointers. connectSerial() takes a
+#   OpxDevice's C-style function pointers. beginSerial() takes a
 #   filesystem port path string, not an object reference.
 
 from __future__ import annotations
 
 
-def _wifi_begin_call(t: dict) -> str:
+def _tcp_begin_call(t: dict) -> str:
     instance = t["instance"]
     if t["mode"] == "server":
         stack = t.get("stack_size", 4096)
         if instance == 0 and stack == 4096:
-            return f"device.beginWiFi({t['port']});"
-        return f"device.beginWiFi({t['port']}, {instance}, {stack});"
+            return f"device.beginTcpServer({t['port']});"
+        return f"device.beginTcpServer({t['port']}, {instance}, {stack});"
 
     attempts = t.get("max_reconnect_attempts", 5)
     delay = t.get("reconnect_delay_ms", 2000)
     stack = t.get("stack_size", 4096)
     return (
-        f'device.connectWiFi("{t["host"]}", {t["port"]}, '
+        f'device.beginTcpClient("{t["host"]}", {t["port"]}, '
         f"{attempts}, {delay}, {instance}, {stack});"
     )
 
@@ -44,8 +44,8 @@ def _http_begin_call(t: dict) -> str:
         return f"device.beginHttpServer({t['port']}, {instance}, {stack});"
 
     if instance == 0:
-        return f'device.connectHttp("{t["host"]}", {t["port"]});'
-    return f'device.connectHttp("{t["host"]}", {t["port"]}, {instance});'
+        return f'device.beginHttpClient("{t["host"]}", {t["port"]});'
+    return f'device.beginHttpClient("{t["host"]}", {t["port"]}, {instance});'
 
 
 def _serial_global_decl(t: dict) -> str | None:
@@ -67,7 +67,7 @@ def _serial_begin_call(t: dict) -> str:
 
 def _transport_id_expr(t: dict) -> str:
     category_enum = {
-        "wifi": "OpxDeviceTransportCategory::OPX_WIFI",
+        "tcp": "OpxDeviceTransportCategory::OPX_TCP",
         "serial": "OpxDeviceTransportCategory::OPX_SERIAL",
         "http": "OpxDeviceTransportCategory::OPX_HTTP",
     }[t["category"]]
@@ -124,7 +124,7 @@ def _render_embedded(config: dict) -> str:
     ):
         lines.append("#include <SoftwareSerial.h>")
 
-    if target == "esp32" and any(t["category"] == "wifi" for t in transports):
+    if target == "esp32" and any(t["category"] == "tcp" for t in transports):
         lines.append("#include <WiFi.h>")
 
     lines += ["", "OpxDevice device;"]
@@ -176,8 +176,8 @@ def _render_embedded(config: dict) -> str:
     for t in transports:
         if t["category"] == "serial":
             lines.append(f"  {_serial_begin_call(t)}")
-        elif t["category"] == "wifi":
-            lines.append(f"  {_wifi_begin_call(t)}")
+        elif t["category"] == "tcp":
+            lines.append(f"  {_tcp_begin_call(t)}")
         elif t["category"] == "http":
             lines.append(f"  {_http_begin_call(t)}")
 
@@ -216,16 +216,16 @@ _PC_CALLBACK_SIGNATURES = {
 }
 
 
-def _pc_wifi_call(t: dict) -> str:
+def _pc_tcp_call(t: dict) -> str:
     instance = t["instance"]
     if t["mode"] == "server":
         if instance == 0:
-            return f"session.beginWiFi({t['port']});"
-        return f"session.beginWiFi({t['port']}, {instance});"
+            return f"session.beginTcpServer({t['port']});"
+        return f"session.beginTcpServer({t['port']}, {instance});"
 
     attempts = t.get("max_reconnect_attempts", 5)
     delay = t.get("reconnect_delay_ms", 2000)
-    return f'session.connectWiFi("{t["host"]}", {t["port"]}, {attempts}, {delay}, {instance});'
+    return f'session.beginTcpClient("{t["host"]}", {t["port"]}, {attempts}, {delay}, {instance});'
 
 
 def _pc_http_call(t: dict) -> str:
@@ -235,21 +235,20 @@ def _pc_http_call(t: dict) -> str:
             return f"session.beginHttpServer({t['port']});"
         return f"session.beginHttpServer({t['port']}, {instance});"
 
-    # OpxSession has only connectHttp for the client case — no separate
-    # beginHttpClient alias like OpxDevice has.
+    # Client case: beginHttpClient, same name as on OpxDevice.
     if instance == 0:
-        return f'session.connectHttp("{t["host"]}", {t["port"]});'
-    return f'session.connectHttp("{t["host"]}", {t["port"]}, {instance});'
+        return f'session.beginHttpClient("{t["host"]}", {t["port"]});'
+    return f'session.beginHttpClient("{t["host"]}", {t["port"]}, {instance});'
 
 
 def _pc_serial_call(t: dict) -> str:
-    # OpxSession::connectSerial(const char *port, uint32_t baudRate,
+    # OpxSession::beginSerial(const char *port, uint32_t baudRate,
     # instance) — a filesystem port path, not an object reference. There
-    # is no begin/connect split for PC serial, only connectSerial.
+    # is no begin/connect split for PC serial, only beginSerial.
     instance = t["instance"]
     if instance == 0:
-        return f'session.connectSerial("{t["port_path"]}", {t["baud"]});'
-    return f'session.connectSerial("{t["port_path"]}", {t["baud"]}, {instance});'
+        return f'session.beginSerial("{t["port_path"]}", {t["baud"]});'
+    return f'session.beginSerial("{t["port_path"]}", {t["baud"]}, {instance});'
 
 
 def _render_pc(config: dict) -> str:
@@ -318,8 +317,8 @@ def _render_pc(config: dict) -> str:
     for t in transports:
         if t["category"] == "serial":
             lines.append(f"  {_pc_serial_call(t)}")
-        elif t["category"] == "wifi":
-            lines.append(f"  {_pc_wifi_call(t)}")
+        elif t["category"] == "tcp":
+            lines.append(f"  {_pc_tcp_call(t)}")
         elif t["category"] == "http":
             lines.append(f"  {_pc_http_call(t)}")
 

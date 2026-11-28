@@ -2,7 +2,7 @@
 # Optional forward-pairs loop — only asked once a node has 2+ transports
 # (forwardBetween() needs two distinct transport IDs; category doesn't
 # matter — two Serial instances on the same AVR node qualify same as a
-# WiFi+Serial bridge). The "from" transport is excluded from the "to"
+# TCP+Serial bridge). The "from" transport is excluded from the "to"
 # list, since forwarding a transport to itself is meaningless.
 #
 

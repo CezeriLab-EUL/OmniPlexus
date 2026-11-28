@@ -13,7 +13,7 @@ OpxSession session;
 
 int main() {
   registerPcApp(session);
-  session.connectWiFi("192.168.0.111", 9000, 5, 2000, 0);
+  session.beginTcpClient("192.168.0.111", 9000, 5, 2000, 0);
 
   // OpxSession runs its listen/processing threads internally once a
   // transport is added — nothing needs polling here. This block just

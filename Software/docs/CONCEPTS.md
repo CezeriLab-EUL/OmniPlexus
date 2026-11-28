@@ -13,7 +13,7 @@ communication layer between a PC (or high-level controller) and one or more
 microcontrollers — so you can focus on what your robot does rather than how
 its parts talk to each other.
 
-It works across multiple transports (WiFi, Serial, a custom parallel bus called
+It works across multiple transports (TCP, Serial, a custom parallel bus called
 CDnC) and multiple microcontroller families (ESP32, AVR/Arduino, STM32, CH32).
 
 ---
@@ -21,7 +21,7 @@ CDnC) and multiple microcontroller families (ESP32, AVR/Arduino, STM32, CH32).
 ## How it works — the big picture
 
 ```
-┌─────────────────────┐         WiFi / Serial / CDnC        ┌──────────────────────┐
+┌─────────────────────┐         TCP / Serial / CDnC         ┌──────────────────────┐
 │   PC / Operator     │ ◄──────────────────────────────────► │   Microcontroller    │
 │   (OpxSession)      │                                       │   (OpxDevice)        │
 └─────────────────────┘                                       └──────────────────────┘

@@ -2,7 +2,7 @@
 # Transport-adding loop for one node. Per-category prompts branch on
 # device_class where the underlying API genuinely differs:
 #
-# - OpxSession::connectSerial(const char *port, uint32_t baudRate) takes
+# - OpxSession::beginSerial(const char *port, uint32_t baudRate) takes
 #   a filesystem port path (e.g. "/dev/ttyUSB0"), unlike OpxDevice's
 #   templated beginSerial(SerialType&, baud) which takes an object
 #   reference (Serial1, a SoftwareSerial instance, etc.).
@@ -28,9 +28,9 @@ def _next_instance(transports: list[dict], category: str) -> int:
     return instance
 
 
-def _build_wifi(device_class: str, instance: int) -> dict:
+def _build_tcp(device_class: str, instance: int) -> dict:
     mode = prompt_select("Mode", ["server", "client"])
-    entry: dict = {"category": "wifi", "instance": instance, "mode": mode}
+    entry: dict = {"category": "tcp", "instance": instance, "mode": mode}
 
     if mode == "server":
         entry["port"] = prompt_int("Port", min_val=1, max_val=65535)
@@ -44,7 +44,7 @@ def _build_wifi(device_class: str, instance: int) -> dict:
             "Reconnect delay (ms)", default=2000, min_val=0
         )
 
-    # Both WiFi modes start the ESP32 listen task on OpxDevice — client
+    # Both TCP modes start the ESP32 listen task on OpxDevice — client
     # mode still needs to listen for frames from the server it connects to.
     if device_class == "OpxDevice":
         entry["stack_size"] = prompt_int_with_default(
@@ -84,8 +84,8 @@ def _build_http(device_class: str, instance: int) -> dict:
 
     if mode == "server":
         entry["port"] = prompt_int("Port", min_val=1, max_val=65535)
-        # Only the server path starts the listen task — client (beginHttp
-        # Client/connectHttp) takes no stack_size at all in OpxDevice.cpp.
+        # Only the server path starts the listen task — client
+        # (beginHttpClient) takes no stack_size at all in OpxDevice.cpp.
         if device_class == "OpxDevice":
             entry["stack_size"] = prompt_int_with_default(
                 "FreeRTOS task stack size (bytes)", default=4096, min_val=512
@@ -97,8 +97,19 @@ def _build_http(device_class: str, instance: int) -> dict:
     return entry
 
 
+# User-facing names for categories whose key alone would mislead (the
+# "tcp" transport is raw TCP running over the WiFi radio).
+_CATEGORY_LABELS = {
+    "tcp": "TCP (over WiFi)",
+}
+
+
+def _category_label(category: str) -> str:
+    return _CATEGORY_LABELS.get(category, category)
+
+
 _BUILDERS = {
-    "wifi": _build_wifi,
+    "tcp": _build_tcp,
     "serial": _build_serial,
     "http": _build_http,
 }
@@ -109,7 +120,7 @@ def describe_transport(entry: dict) -> str:
     (imported directly, not duplicated) by forwarding.py's pickers."""
     cat = entry["category"]
     inst = entry["instance"]
-    if cat == "wifi":
+    if cat == "tcp":
         detail = f"{entry['mode']}, port {entry['port']}"
     elif cat == "serial":
         detail = entry.get("port_path") or f"{entry['serial_object']}, {entry['baud']} baud"
@@ -117,12 +128,15 @@ def describe_transport(entry: dict) -> str:
         detail = f"{entry['mode']}, port {entry['port']}"
     else:
         detail = ""
-    return f"{cat} #{inst} ({detail})"
+    return f"{_category_label(cat)} #{inst} ({detail})"
 
 
 def _build_transport(device_class: str, transports: list[dict], allowed_categories: list[str]) -> dict:
     while True:
-        category = prompt_select("Category", allowed_categories)
+        labels = [_category_label(c) for c in allowed_categories]
+        category = allowed_categories[
+            labels.index(prompt_select("Category", labels))
+        ]
         instance = _next_instance(transports, category)
         entry = _BUILDERS[category](device_class, instance)
 

@@ -32,7 +32,7 @@
 #include "opx/shared/types/ProtocolTypes.h"
 
 enum class OpxTransportCategory : uint8_t {
-  OPX_WIFI = 0,
+  OPX_TCP = 0,
   OPX_SERIAL = 1,
   OPX_HTTP = 2
 };
@@ -76,15 +76,15 @@ public:
 
   // ── Transport Setup
   // ─────────────────────────────────────────────────────────
-  bool connectWiFi(const char *host, uint16_t port,
-                   uint8_t maxReconnectAttempts = 5,
-                   uint32_t reconnectDelayMs = 2000, uint8_t instance = 0);
+  bool beginTcpClient(const char *host, uint16_t port,
+                      uint8_t maxReconnectAttempts = 5,
+                      uint32_t reconnectDelayMs = 2000, uint8_t instance = 0);
 
-  bool connectSerial(const char *port, uint32_t baudRate, uint8_t instance = 0);
+  bool beginSerial(const char *port, uint32_t baudRate, uint8_t instance = 0);
 
-  bool connectHttp(const char *host, uint16_t port, uint8_t instance = 0);
+  bool beginHttpClient(const char *host, uint16_t port, uint8_t instance = 0);
 
-  bool beginWiFi(uint16_t port, uint8_t instance = 0);
+  bool beginTcpServer(uint16_t port, uint8_t instance = 0);
 
   bool beginHttpServer(uint16_t port, uint8_t instance = 0);
 
@@ -283,8 +283,8 @@ private:
 template <typename TController> TController &OpxSession::getDevice() {
   if (!cm.has_value()) {
     throw std::runtime_error(
-        "OpxSession::getDevice() called before any connect*(). "
-        "Call connectWiFi(), connectSerial(), or connectHttp() first.");
+        "OpxSession::getDevice() called before any begin*(). "
+        "Call beginTcpClient(), beginSerial(), or beginHttpClient() first.");
   }
 
   constexpr uint16_t id = TController::TYPE_ID;

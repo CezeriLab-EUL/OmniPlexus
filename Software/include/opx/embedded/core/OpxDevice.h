@@ -24,7 +24,7 @@
 
 #if OPX_TARGET_ESP32
 #include "opx/embedded/transport/http/EspHttpTransport.h"
-#include "opx/embedded/transport/wifi/EspWiFiTransport.h"
+#include "opx/embedded/transport/tcp/EspTcpTransport.h"
 #include "opx/shared/mutex/FreeRtosMutex.h"
 #endif
 
@@ -44,7 +44,7 @@
 
 enum class OpxDeviceTransportCategory : uint8_t {
   OPX_SERIAL = 0,
-  OPX_WIFI = 1,
+  OPX_TCP = 1,
   OPX_HTTP = 2
 };
 
@@ -85,22 +85,16 @@ public:
   template <typename SerialType>
   bool beginSerial(SerialType &serial, uint32_t baud, uint8_t instance = 0);
 
-  template <typename SerialType>
-  bool connectSerial(SerialType &serial, uint32_t baud, uint8_t instance = 0) {
-    return beginSerial(serial, baud, instance);
-  }
-
 #if OPX_TARGET_ESP32
-  bool beginWiFi(uint16_t port, uint8_t instance = 0,
-                 uint32_t stackSize = 4096);
+  bool beginTcpServer(uint16_t port, uint8_t instance = 0,
+                      uint32_t stackSize = 4096);
   bool beginHttpServer(uint16_t port, uint8_t instance = 0,
                        uint32_t stackSize = 4096);
   bool beginHttpClient(const char *host, uint16_t port, uint8_t instance = 0);
-  bool connectWiFi(const char *host, uint16_t port,
-                   uint8_t maxReconnectAttempts = 5,
-                   uint32_t reconnectDelayMs = 2000, uint8_t instance = 0,
-                   uint32_t stackSize = 4096);
-  bool connectHttp(const char *host, uint16_t port, uint8_t instance = 0);
+  bool beginTcpClient(const char *host, uint16_t port,
+                      uint8_t maxReconnectAttempts = 5,
+                      uint32_t reconnectDelayMs = 2000, uint8_t instance = 0,
+                      uint32_t stackSize = 4096);
 #endif
 
   bool addRawTransport(ITransport *transport, uint8_t id);

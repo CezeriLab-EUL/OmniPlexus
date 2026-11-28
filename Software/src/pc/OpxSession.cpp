@@ -13,7 +13,7 @@
 #ifndef OPX_TARGET_EMBEDDED
 #include "opx/pc/transport/http/PcHttpTransport.h"
 #include "opx/pc/transport/serial/PcSerialTransport.h"
-#include "opx/pc/transport/wifi/PcWiFiTransport.h"
+#include "opx/pc/transport/tcp/PcTcpTransport.h"
 #include "opx/shared/interfaces/IConnectable.h"
 #include <chrono>
 
@@ -35,35 +35,35 @@ OpxSession::~OpxSession() { disconnectAll(); }
 // Transport Setup
 // ─────────────────────────────────────────────────────────────────────────────
 
-bool OpxSession::connectWiFi(const char *host, uint16_t port,
-                             uint8_t maxReconnectAttempts,
-                             uint32_t reconnectDelayMs, uint8_t instance) {
+bool OpxSession::beginTcpClient(const char *host, uint16_t port,
+                                uint8_t maxReconnectAttempts,
+                                uint32_t reconnectDelayMs, uint8_t instance) {
   const uint8_t id =
-      opxComposeSessionTransportID(OpxTransportCategory::OPX_WIFI, instance);
+      opxComposeSessionTransportID(OpxTransportCategory::OPX_TCP, instance);
 
   if (slotOccupied(id)) {
-    LOG(LogLevel::OP_WARNING,
-        "OpxSession: WIFI slot already occupied. Call disconnect(WIFI) first.");
+    LOG(LogLevel::OP_WARNING, "OpxSession: TCP slot already occupied. Call "
+                              "disconnect(OPX_TCP) first.");
     return false;
   }
 
   auto *transport =
-      new PcWiFiTransport(host, port, maxReconnectAttempts, reconnectDelayMs);
-  // PcWiFiTransport attempts connection in its constructor but doesn't throw on
+      new PcTcpTransport(host, port, maxReconnectAttempts, reconnectDelayMs);
+  // PcTcpTransport attempts connection in its constructor but doesn't throw on
   // failure — it sets an internal flag instead. We check IConnectable here to
   // catch that failure and report it cleanly before the transport enters the
   // slot.
   auto *connectable = dynamic_cast<IConnectable *>(transport);
   if (connectable && !connectable->isConnected()) {
-    LOG(LogLevel::OP_ERROR, "OpxSession: WiFi connection failed.");
+    LOG(LogLevel::OP_ERROR, "OpxSession: TCP connection failed.");
     delete transport;
     return false;
   }
   return addTransport(transport, id);
 }
 
-bool OpxSession::connectSerial(const char *port, uint32_t baudRate,
-                               uint8_t instance) {
+bool OpxSession::beginSerial(const char *port, uint32_t baudRate,
+                             uint8_t instance) {
   const uint8_t id =
       opxComposeSessionTransportID(OpxTransportCategory::OPX_SERIAL, instance);
   if (slotOccupied(id)) {
@@ -74,7 +74,7 @@ bool OpxSession::connectSerial(const char *port, uint32_t baudRate,
 
   PcSerialTransport *transport = nullptr;
 
-  // Unlike WiFi and HTTP, PcSerialTransport throws a
+  // Unlike TCP and HTTP, PcSerialTransport throws a
   // boost::system::system_error if the port doesn't exist or is already in use.
   // We catch it here to maintain our no-exceptions contract with the frontend.
 
@@ -88,8 +88,8 @@ bool OpxSession::connectSerial(const char *port, uint32_t baudRate,
   return addTransport(transport, id);
 }
 
-bool OpxSession::connectHttp(const char *host, uint16_t port,
-                             uint8_t instance) {
+bool OpxSession::beginHttpClient(const char *host, uint16_t port,
+                                 uint8_t instance) {
   const uint8_t id =
       opxComposeSessionTransportID(OpxTransportCategory::OPX_HTTP, instance);
   if (slotOccupied(id)) {
@@ -102,16 +102,16 @@ bool OpxSession::connectHttp(const char *host, uint16_t port,
   return addTransport(transport, id);
 }
 
-bool OpxSession::beginWiFi(uint16_t port, uint8_t instance) {
+bool OpxSession::beginTcpServer(uint16_t port, uint8_t instance) {
   const uint8_t id =
-      opxComposeSessionTransportID(OpxTransportCategory::OPX_WIFI, instance);
+      opxComposeSessionTransportID(OpxTransportCategory::OPX_TCP, instance);
   if (slotOccupied(id)) {
-    LOG(LogLevel::OP_WARNING,
-        "OpxSession: WIFI slot already occupied. Call disconnect(WIFI) first.");
+    LOG(LogLevel::OP_WARNING, "OpxSession: TCP slot already occupied. Call "
+                              "disconnect(OPX_TCP) first.");
     return false;
   }
 
-  auto *transport = new PcWiFiTransport(port);
+  auto *transport = new PcTcpTransport(port);
   return addTransport(transport, id);
 }
 

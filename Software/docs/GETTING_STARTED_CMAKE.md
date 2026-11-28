@@ -290,7 +290,7 @@ int main() {
     // handling commands addressed to this app itself.
     registerPcController(session);
 
-    session.connectSerial("/dev/ttyUSB0", 115200);
+    session.beginSerial("/dev/ttyUSB0", 115200);
 
     // Get a typed controller for the MotorBoard
     auto& motor = session.getDevice<MotorBoardController>();

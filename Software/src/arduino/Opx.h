@@ -46,7 +46,7 @@
 
 #if OPX_TARGET_ESP32
 #include "opx/embedded/transport/http/EspHttpTransport.h"
-#include "opx/embedded/transport/wifi/EspWiFiTransport.h"
+#include "opx/embedded/transport/tcp/EspTcpTransport.h"
 #endif
 
 #if OPX_HAS_CDNC

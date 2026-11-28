@@ -2,11 +2,11 @@
 # builder.py
 # Top-level orchestration for one SessionBootstrap run.
 #
-# NOTE: collects WiFi SSID/password here, once per node, if any WiFi
+# NOTE: collects WiFi SSID/password here, once per node, if any TCP
 # transport was added and the target isn't pc — this wasn't in our
 # earlier flow mock explicitly, but render.py needs it to generate the
 # WiFi.begin() block that the sketch (not the library) owns, per the
-# earlier finding that EspWiFiTransport never touches credentials.
+# earlier finding that EspTcpTransport never touches credentials.
 #
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ def build_stub_config_interactive(
     )
 
     wifi_credentials = None
-    if target != "pc" and any(t["category"] == "wifi" for t in transports):
+    if target != "pc" and any(t["category"] == "tcp" for t in transports):
         # PC doesn't need this — WiFi/network association there is an OS
         # concern, not something the sketch manages. Only embedded targets
         # need the raw Arduino WiFi.begin() block.

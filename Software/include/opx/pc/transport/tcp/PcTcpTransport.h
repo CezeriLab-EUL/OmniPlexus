@@ -16,13 +16,13 @@
 #include <mutex>
 #include <thread>
 
-#ifndef PC_WIFI_ROLE_DEFINED
-#define PC_WIFI_ROLE_DEFINED
+#ifndef PC_TCP_ROLE_DEFINED
+#define PC_TCP_ROLE_DEFINED
 
-enum class WifiRole : uint8_t { CLIENT, SERVER };
+enum class TcpRole : uint8_t { CLIENT, SERVER };
 #endif
 
-class PcWiFiTransport : public AbstractTransport, public IConnectable {
+class PcTcpTransport : public AbstractTransport, public IConnectable {
 public:
   using DisconnectCallback = void (*)(void *context);
 
@@ -31,7 +31,7 @@ private:
   uint16_t stagingHead = 0;
   uint16_t stagingTail = 0;
 
-  WifiRole role;
+  TcpRole role;
   boost::asio::io_context ioContext;
   boost::asio::ip::tcp::socket socket;
   boost::asio::ip::tcp::acceptor *acceptor = nullptr;
@@ -54,7 +54,7 @@ private:
 
   void handleDisconnect() {
     clientConnected = false;
-    LOG(LogLevel::OP_WARNING, "WiFi transport: client disconnected");
+    LOG(LogLevel::OP_WARNING, "TCP transport: client disconnected");
     {
       std::lock_guard<std::mutex> lock(socketMutex);
       boost::system::error_code ec;
@@ -63,13 +63,13 @@ private:
     if (disconnectCb) {
       disconnectCb(disconnectCbContext);
     }
-    if (role == WifiRole::CLIENT) {
-      LOG(LogLevel::OP_INFO, "WiFi transport: attempting reconnect...");
+    if (role == TcpRole::CLIENT) {
+      LOG(LogLevel::OP_INFO, "TCP transport: attempting reconnect...");
       if (tryConnect()) {
-        LOG(LogLevel::OP_INFO, "WiFi transport: reconnected successfully");
+        LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
       } else {
         LOG(LogLevel::OP_WARNING,
-            "WiFi transport: reconnect failed, will retry next accumulate()");
+            "TCP transport: reconnect failed, will retry next accumulate()");
       }
     }
   }
@@ -109,7 +109,7 @@ private:
             socket = std::move(newSocket);
             clientConnected = true;
           }
-          LOG(LogLevel::OP_INFO, "WiFi SERVER: client connected");
+          LOG(LogLevel::OP_INFO, "TCP SERVER: client connected");
         } catch (const std::exception &e) {
           // Acceptor was closed (destructor called) — exit cleanly
           break;
@@ -119,31 +119,31 @@ private:
   }
 
 public:
-  explicit PcWiFiTransport(uint16_t port)
-      : role(WifiRole::SERVER), socket(ioContext), maxReconnectAttempts(0),
+  explicit PcTcpTransport(uint16_t port)
+      : role(TcpRole::SERVER), socket(ioContext), maxReconnectAttempts(0),
         reconnectDelayMs(0) {
     boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::tcp::v4(), port);
     acceptor = new boost::asio::ip::tcp::acceptor(ioContext, endpoint);
-    LOG(LogLevel::OP_INFO, "WiFi SERVER: listening for connections");
+    LOG(LogLevel::OP_INFO, "TCP SERVER: listening for connections");
     startAcceptLoop();
   }
 
-  PcWiFiTransport(const char *host, uint16_t port,
+  PcTcpTransport(const char *host, uint16_t port,
                   uint8_t maxReconnectAttempts = 5,
                   uint32_t reconnectDelayMs = 2000)
-      : role(WifiRole::CLIENT), socket(ioContext), targetHost(host),
+      : role(TcpRole::CLIENT), socket(ioContext), targetHost(host),
         targetPort(port), maxReconnectAttempts(maxReconnectAttempts),
         reconnectDelayMs(reconnectDelayMs),
         lastReconnectAttemptTime(std::chrono::steady_clock::now()) {
     if (tryConnect()) {
-      LOG(LogLevel::OP_INFO, "WiFi CLIENT: connected to server");
+      LOG(LogLevel::OP_INFO, "TCP CLIENT: connected to server");
     } else {
       LOG(LogLevel::OP_WARNING,
-          "WiFi CLIENT: initial connection failed, will retry in accumulate()");
+          "TCP CLIENT: initial connection failed, will retry in accumulate()");
     }
   }
 
-  ~PcWiFiTransport() {
+  ~PcTcpTransport() {
     clientConnected = false;
     {
       std::lock_guard<std::mutex> lock(socketMutex);
@@ -173,7 +173,7 @@ public:
   bool send(const SerializedData &data) override {
     if (!clientConnected) {
       LOG(LogLevel::OP_WARNING,
-          "WiFi transport: send() called but not connected");
+          "TCP transport: send() called but not connected");
       return false;
     }
     try {
@@ -182,17 +182,17 @@ public:
           boost::asio::write(socket, boost::asio::buffer(data.data, data.size));
       return bytesWritten == data.size;
     } catch (const std::exception &e) {
-      LOG(LogLevel::OP_ERROR, "WiFi transport: send() failed");
+      LOG(LogLevel::OP_ERROR, "TCP transport: send() failed");
       return false;
     }
   }
 
   void accumulate() override {
-    if (role == WifiRole::SERVER && !clientConnected) {
+    if (role == TcpRole::SERVER && !clientConnected) {
       return;
     }
 
-    if (role == WifiRole::CLIENT && !clientConnected) {
+    if (role == TcpRole::CLIENT && !clientConnected) {
       if (giveUp)
         return;
 
@@ -208,19 +208,19 @@ public:
       lastReconnectAttemptTime = now;
       reconnectAttempts++;
 
-      LOG(LogLevel::OP_WARNING, "WiFi CLIENT: reconnect attempt...");
+      LOG(LogLevel::OP_WARNING, "TCP CLIENT: reconnect attempt...");
 
       if (reconnectAttempts > maxReconnectAttempts) {
         LOG(LogLevel::OP_ERROR,
-            "WiFi CLIENT: max reconnect attempts reached, giving up");
+            "TCP CLIENT: max reconnect attempts reached, giving up");
         giveUp = true;
         return;
       }
 
       if (tryConnect()) {
-        LOG(LogLevel::OP_INFO, "WiFi CLIENT: reconnected successfully");
+        LOG(LogLevel::OP_INFO, "TCP CLIENT: reconnected successfully");
       } else {
-        LOG(LogLevel::OP_WARNING, "WiFi CLIENT: reconnect attempt failed");
+        LOG(LogLevel::OP_WARNING, "TCP CLIENT: reconnect attempt failed");
       }
       return;
     }

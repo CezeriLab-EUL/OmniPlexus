@@ -195,7 +195,7 @@ python -m SessionBootstrap /path/to/my_robot/manifests /path/to/my_robot/stubs
 ```
 
 It asks for a target (pick `esp32` or `avr`), which transport(s) this board
-uses (WiFi/Serial/HTTP for ESP32, Serial only for AVR), and whether it
+uses (TCP/Serial/HTTP for ESP32, Serial only for AVR), and whether it
 should forward frames between them. It always links to the manifest you
 wrote in Step 4 (or launches ManifestAuthoring on the spot if you skip
 straight here) — every node needs its own `typeShift` and `register()` call,
