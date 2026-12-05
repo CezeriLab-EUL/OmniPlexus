@@ -9,21 +9,25 @@
 #ifndef OPX_TARGET_EMBEDDED
 #include "opx/shared/interfaces/IConnectable.h"
 #include "opx/shared/transport/AbstractTransport.h"
-#include "opx/shared/utils/Logger.h"
-#include <atomic>
-#include <boost/asio.hpp>
-#include <cstring>
-#include <mutex>
-#include <thread>
+#include <cstdint>
+#include <memory>
 
-#ifndef PC_TCP_ROLE_DEFINED
-#define PC_TCP_ROLE_DEFINED
-
-enum class TcpRole : uint8_t { CLIENT, SERVER };
-#endif
-
+/**
+ * @brief Raw TCP transport for PC hosts, in either server or client role.
+ *
+ * Server role: listens on a port and accepts one peer at a time on a
+ * background thread. A newly accepted peer replaces the current one.
+ *
+ * Client role: connects to a host and port, and reconnects from
+ * accumulate() after a disconnect, up to a set number of attempts.
+ *
+ * The Boost.Asio socket, threads and connection state live in a private
+ * Impl struct, so this header does not include Boost or <windows.h>.
+ */
 class PcTcpTransport : public AbstractTransport, public IConnectable {
 public:
+  /// Called when the peer disconnects. `context` is the pointer passed to
+  /// onClientDisconnected().
   using DisconnectCallback = void (*)(void *context);
 
 private:
@@ -31,257 +35,98 @@ private:
   uint16_t stagingHead = 0;
   uint16_t stagingTail = 0;
 
-  TcpRole role;
-  boost::asio::io_context ioContext;
-  boost::asio::ip::tcp::socket socket;
-  boost::asio::ip::tcp::acceptor *acceptor = nullptr;
-
-  std::thread acceptThread;
-  mutable std::mutex socketMutex;
-
-  std::atomic<bool> clientConnected{false};
-
-  std::string targetHost;
-  uint16_t targetPort = 0;
-  uint8_t maxReconnectAttempts;
-  uint32_t reconnectDelayMs;
-  uint8_t reconnectAttempts = 0;
-  bool giveUp = false;
-  std::chrono::steady_clock::time_point lastReconnectAttemptTime;
-
-  DisconnectCallback disconnectCb = nullptr;
-  void *disconnectCbContext = nullptr;
-
-  void handleDisconnect() {
-    clientConnected = false;
-    LOG(LogLevel::OP_WARNING, "TCP transport: client disconnected");
-    {
-      std::lock_guard<std::mutex> lock(socketMutex);
-      boost::system::error_code ec;
-      socket.close(ec);
-    }
-    if (disconnectCb) {
-      disconnectCb(disconnectCbContext);
-    }
-    if (role == TcpRole::CLIENT) {
-      LOG(LogLevel::OP_INFO, "TCP transport: attempting reconnect...");
-      if (tryConnect()) {
-        LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
-      } else {
-        LOG(LogLevel::OP_WARNING,
-            "TCP transport: reconnect failed, will retry next accumulate()");
-      }
-    }
-  }
-
-  bool tryConnect() {
-    try {
-      boost::asio::ip::tcp::resolver resolver(ioContext);
-      auto endpoints = resolver.resolve(targetHost, std::to_string(targetPort));
-      std::lock_guard<std::mutex> lock(socketMutex);
-      if (socket.is_open()) {
-        boost::system::error_code ec;
-        socket.close(ec);
-      }
-      boost::asio::connect(socket, endpoints);
-      clientConnected = true;
-      reconnectAttempts = 0;
-      giveUp = false;
-      return true;
-    } catch (const std::exception &e) {
-      clientConnected = false;
-      return false;
-    }
-  }
-
-  void startAcceptLoop() {
-    acceptThread = std::thread([this]() {
-      while (true) {
-        try {
-          boost::asio::ip::tcp::socket newSocket(ioContext);
-          acceptor->accept(newSocket);
-          {
-            std::lock_guard<std::mutex> lock(socketMutex);
-            if (socket.is_open()) {
-              boost::system::error_code ec;
-              socket.close(ec);
-            }
-            socket = std::move(newSocket);
-            clientConnected = true;
-          }
-          LOG(LogLevel::OP_INFO, "TCP SERVER: client connected");
-        } catch (const std::exception &e) {
-          // Acceptor was closed (destructor called) — exit cleanly
-          break;
-        }
-      }
-    });
-  }
+  struct Impl;
+  std::unique_ptr<Impl> impl;
 
 public:
-  explicit PcTcpTransport(uint16_t port)
-      : role(TcpRole::SERVER), socket(ioContext), maxReconnectAttempts(0),
-        reconnectDelayMs(0) {
-    boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::tcp::v4(), port);
-    acceptor = new boost::asio::ip::tcp::acceptor(ioContext, endpoint);
-    LOG(LogLevel::OP_INFO, "TCP SERVER: listening for connections");
-    startAcceptLoop();
-  }
+  /**
+   * @brief Creates a server that listens on all IPv4 interfaces.
+   *
+   * Starts a background thread that accepts incoming connections.
+   *
+   * @param port TCP port to listen on.
+   * @throws boost::system::system_error if the port cannot be bound.
+   */
+  explicit PcTcpTransport(uint16_t port);
 
+  /**
+   * @brief Creates a client and tries to connect straight away.
+   *
+   * If the first attempt fails, the transport is still created;
+   * isConnected() returns false and accumulate() keeps retrying.
+   *
+   * @param host Host name or IP address of the server.
+   * @param port TCP port of the server.
+   * @param maxReconnectAttempts Reconnect attempts allowed before giving up.
+   * @param reconnectDelayMs Minimum time between reconnect attempts, in
+   *                         milliseconds.
+   */
   PcTcpTransport(const char *host, uint16_t port,
-                  uint8_t maxReconnectAttempts = 5,
-                  uint32_t reconnectDelayMs = 2000)
-      : role(TcpRole::CLIENT), socket(ioContext), targetHost(host),
-        targetPort(port), maxReconnectAttempts(maxReconnectAttempts),
-        reconnectDelayMs(reconnectDelayMs),
-        lastReconnectAttemptTime(std::chrono::steady_clock::now()) {
-    if (tryConnect()) {
-      LOG(LogLevel::OP_INFO, "TCP CLIENT: connected to server");
-    } else {
-      LOG(LogLevel::OP_WARNING,
-          "TCP CLIENT: initial connection failed, will retry in accumulate()");
-    }
-  }
+                 uint8_t maxReconnectAttempts = 5,
+                 uint32_t reconnectDelayMs = 2000);
 
-  ~PcTcpTransport() {
-    clientConnected = false;
-    {
-      std::lock_guard<std::mutex> lock(socketMutex);
-      if (socket.is_open()) {
-        boost::system::error_code ec;
-        socket.close(ec);
-      }
-    }
-    if (acceptor) {
-      boost::system::error_code ec;
-      acceptor->close(ec); // causes accept() to throw, exiting the thread
-      if (acceptThread.joinable()) {
-        acceptThread.join();
-      }
-      delete acceptor;
-      acceptor = nullptr;
-    }
-  }
+  /**
+   * @brief Closes the socket and, in server role, stops the accept thread.
+   */
+  ~PcTcpTransport() override;
 
-  void onClientDisconnected(DisconnectCallback cb, void *context = nullptr) {
-    disconnectCb = cb;
-    disconnectCbContext = context;
-  }
+  PcTcpTransport(const PcTcpTransport &) = delete;
+  PcTcpTransport &operator=(const PcTcpTransport &) = delete;
+  PcTcpTransport(PcTcpTransport &&) = delete;
+  PcTcpTransport &operator=(PcTcpTransport &&) = delete;
 
-  bool isConnected() const override { return clientConnected.load(); }
+  /**
+   * @brief Sets the function called when the peer disconnects.
+   *
+   * @param cb Function to call, or nullptr to clear it.
+   * @param context Pointer passed back to `cb` unchanged.
+   */
+  void onClientDisconnected(DisconnectCallback cb, void *context = nullptr);
 
-  bool send(const SerializedData &data) override {
-    if (!clientConnected) {
-      LOG(LogLevel::OP_WARNING,
-          "TCP transport: send() called but not connected");
-      return false;
-    }
-    try {
-      std::lock_guard<std::mutex> lock(socketMutex);
-      const size_t bytesWritten =
-          boost::asio::write(socket, boost::asio::buffer(data.data, data.size));
-      return bytesWritten == data.size;
-    } catch (const std::exception &e) {
-      LOG(LogLevel::OP_ERROR, "TCP transport: send() failed");
-      return false;
-    }
-  }
+  /**
+   * @brief Returns whether a peer is currently connected.
+   */
+  bool isConnected() const override;
 
-  void accumulate() override {
-    if (role == TcpRole::SERVER && !clientConnected) {
-      return;
-    }
+  /**
+   * @brief Writes a serialized frame to the connected peer, blocking until
+   *        done.
+   *
+   * @param data The frame to send.
+   * @return true if every byte was written; false if not connected or the
+   *         write failed.
+   */
+  bool send(const SerializedData &data) override;
 
-    if (role == TcpRole::CLIENT && !clientConnected) {
-      if (giveUp)
-        return;
-
-      const auto now = std::chrono::steady_clock::now();
-      const auto elapsed =
-          std::chrono::duration_cast<std::chrono::milliseconds>(
-              now - lastReconnectAttemptTime)
-              .count();
-
-      if (elapsed < static_cast<long>(reconnectDelayMs))
-        return;
-
-      lastReconnectAttemptTime = now;
-      reconnectAttempts++;
-
-      LOG(LogLevel::OP_WARNING, "TCP CLIENT: reconnect attempt...");
-
-      if (reconnectAttempts > maxReconnectAttempts) {
-        LOG(LogLevel::OP_ERROR,
-            "TCP CLIENT: max reconnect attempts reached, giving up");
-        giveUp = true;
-        return;
-      }
-
-      if (tryConnect()) {
-        LOG(LogLevel::OP_INFO, "TCP CLIENT: reconnected successfully");
-      } else {
-        LOG(LogLevel::OP_WARNING, "TCP CLIENT: reconnect attempt failed");
-      }
-      return;
-    }
-
-    bool disconnected = false;
-    {
-      std::lock_guard<std::mutex> lock(socketMutex);
-      if (!socket.is_open()) {
-        disconnected = true;
-      } else {
-        boost::system::error_code ec;
-        socket.non_blocking(true, ec);
-        uint8_t peek;
-        socket.receive(boost::asio::buffer(&peek, 1),
-                       boost::asio::ip::tcp::socket::message_peek, ec);
-        socket.non_blocking(false, ec);
-
-        if (ec == boost::asio::error::eof ||
-            ec == boost::asio::error::connection_reset) {
-          disconnected = true;
-        }
-      }
-    } // ← mutex released here before handleDisconnect()
-
-    if (disconnected) {
-      handleDisconnect();
-      return;
-    }
-
-    AbstractTransport::accumulate();
-  }
+  /**
+   * @brief Checks the connection and reads any received bytes into frames.
+   *
+   * Call this regularly. In client role, while disconnected, it makes a
+   * reconnect attempt once reconnectDelayMs has passed. It also detects a
+   * closed connection and calls the disconnect callback.
+   */
+  void accumulate() override;
 
 protected:
-  uint16_t bytesAvailable() override {
-    // If staging buffer still has unread bytes, report those first
-    if (stagingHead < stagingTail) {
-      return stagingTail - stagingHead;
-    }
+  /**
+   * @brief Returns how many received bytes can be read with readByte().
+   *
+   * Returns the bytes left in the staging buffer if there are any. Otherwise
+   * reads whatever the socket has waiting, up to one frame's worth, into the
+   * staging buffer.
+   *
+   * @return Number of bytes available; 0 if none or on a read error.
+   */
+  uint16_t bytesAvailable() override;
 
-    // Reset staging buffer
-    stagingHead = 0;
-    stagingTail = 0;
-
-    boost::system::error_code ec;
-    const size_t available = socket.available(ec);
-    if (ec || available == 0)
-      return 0;
-
-    const size_t toRead = std::min(available, sizeof(stagingBuffer));
-
-    const size_t bytesRead =
-        socket.read_some(boost::asio::buffer(stagingBuffer, toRead), ec);
-
-    if (ec || bytesRead == 0)
-      return 0;
-
-    stagingTail = static_cast<uint16_t>(bytesRead);
-    return stagingTail;
-  }
-
+  /**
+   * @brief Returns the next byte from the staging buffer.
+   *
+   * Only call this after bytesAvailable() has returned a non-zero count.
+   *
+   * @return The next received byte.
+   */
   uint8_t readByte() override { return stagingBuffer[stagingHead++]; }
 };
 
-#endif // ARDUINO
+#endif // OPX_TARGET_EMBEDDED

@@ -1,4 +1,4 @@
 {
-  "python.analysis.extraPaths": ["/tools/Shared"],
-  "cmake.sourceDirectory": "${workspaceFolder}/Software"
+  "python.analysis.extraPaths": ["${workspaceFolder}/tools/Shared"],
+  "cmake.sourceDirectory": "${workspaceFolder}"
 }

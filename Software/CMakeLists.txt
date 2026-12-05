@@ -74,6 +74,8 @@ add_custom_target(GenerateCommands ALL
 add_library(OmniPlexus
         src/pc/OpxSession.cpp
         src/pc/transport/serial/PcSerialTransport.cpp
+        src/pc/transport/tcp/PcTcpTransport.cpp
+        src/pc/transport/http/PcHttpTransport.cpp
         src/embedded/OpxDevice.cpp
         src/autogen/pc/CommandRegistry.cpp
         include/opx/embedded/transport/http/types.h

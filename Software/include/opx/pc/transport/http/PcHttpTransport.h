@@ -7,165 +7,101 @@
 #include "opx/shared/core/Config.h" // IWYU pragma: keep
 
 #ifndef OPX_TARGET_EMBEDDED
-#include "external/httplib/httplib.h"
 #include "opx/shared/interfaces/ITransport.h"
 #include "opx/shared/types/ProtocolTypes.h"
-#include "opx/shared/utils/Logger.h"
-#include "types.h"
-#include <atomic>
-#include <cstring>
-#include <mutex>
-#include <thread>
+#include <cstdint>
+#include <memory>
 
+/**
+ * @brief HTTP transport for PC hosts, in either server or client role.
+ *
+ * Each frame travels as the body of an HTTP POST to /opx.
+ *
+ * Server role: runs an HTTP server on a background thread. Each POST body
+ * is stored as one received frame. If the previous frame has not been
+ * released yet, the new one is rejected with status 503.
+ *
+ * Client role: send() POSTs the frame to the server and stores any response
+ * body as a received frame.
+ *
+ * The httplib server, client and frame slot live in a private Impl struct,
+ * so this header does not include httplib or <windows.h>.
+ */
 class PcHttpTransport : public ITransport {
-  struct FrameSlot {
-    uint8_t buffer[ProtocolConstants::MAX_FRAME_SIZE];
-    size_t size = 0;
-    bool ready = false;
-    mutable std::mutex mtx;
-  };
-
-  HttpRole role;
-  FrameSlot slot;
-
-  // SERVER-only members
-  httplib::Server svr;
-  std::thread serverThread;
-  std::atomic<bool> serverRunning{false};
-  uint16_t listenPort = 0;
-
-  // CLIENT-only members
-  httplib::Client *cli = nullptr;
-  std::string targetPath = "/opx"; // POST endpoint
-
 public:
-  // server runs on a background thread so main loop can remain free
-  explicit PcHttpTransport(uint16_t port)
-      : role(HttpRole::SERVER), listenPort(port) {
-    svr.Post(targetPath.c_str(), [this](const httplib::Request &req,
-                                        httplib::Response &res) {
-      if (req.body.empty()) {
-        res.status = 400;
-        return;
-      }
+  /**
+   * @brief Creates a server listening on all interfaces.
+   *
+   * The server runs on a background thread, so the caller's loop stays free.
+   *
+   * @param port TCP port to listen on.
+   */
+  explicit PcHttpTransport(uint16_t port);
 
-      const size_t incoming = req.body.size();
-      if (incoming > ProtocolConstants::MAX_FRAME_SIZE) {
-        LOG(LogLevel::OP_WARNING,
-            "HTTP SERVER: incoming frame too large, dropping");
-        res.status = 413;
-        return;
-      }
+  /**
+   * @brief Creates a client that POSTs frames to the given server.
+   *
+   * No connection is made until the first send().
+   *
+   * @param host Host name or IP address of the server.
+   * @param port TCP port of the server.
+   */
+  PcHttpTransport(const char *host, uint16_t port);
 
-      {
-        std::lock_guard<std::mutex> lock(slot.mtx);
-        if (slot.ready) { // prevous frame has not been consumed yet
-          LOG(LogLevel::OP_WARNING,
-              "HTTP SERVER: previous frame not consumed, dropping new frame");
-          res.status = 503;
-          return;
-        }
+  /**
+   * @brief Stops the server and joins its thread (server role), or frees
+   *        the HTTP client (client role).
+   */
+  ~PcHttpTransport() override;
 
-        memcpy(slot.buffer, req.body.data(), incoming);
-        slot.size = incoming;
-        slot.ready = true;
-      }
+  PcHttpTransport(const PcHttpTransport &) = delete;
+  PcHttpTransport &operator=(const PcHttpTransport &) = delete;
+  PcHttpTransport(PcHttpTransport &&) = delete;
+  PcHttpTransport &operator=(PcHttpTransport &&) = delete;
 
-      res.status = 200;
-    });
+  /**
+   * @brief POSTs a serialized frame to the server (client role only).
+   *
+   * Blocks until the server responds or a timeout expires. A non-empty
+   * response body is stored as a received frame, unless an earlier frame is
+   * still waiting to be released.
+   *
+   * @param data The frame to send.
+   * @return true if the server answered with status 200; false on a network
+   *         error, another status, or when called in server role.
+   */
+  bool send(const SerializedData &data) override;
 
-    serverRunning = true;
-    serverThread = std::thread([this]() {
-      svr.listen("0.0.0.0", listenPort);
-      serverRunning = false;
-    });
-  }
+  /**
+   * @brief Does nothing. HTTP delivers whole frames, so there is no byte
+   *        stream to read.
+   */
+  void accumulate() override;
 
-  PcHttpTransport(const char *host, uint16_t port) : role(HttpRole::CLIENT) {
-    cli = new httplib::Client(host, port);
-    cli->set_connection_timeout(2); // 2 seconds
-    cli->set_read_timeout(10, 0);   // 2 seconds
-    cli->set_write_timeout(2);      // 2 seconds
-    cli->set_keep_alive(false);
-  }
+  /**
+   * @brief Returns whether a received frame is waiting to be read.
+   */
+  bool hasCompleteFrame() const override;
 
-  ~PcHttpTransport() {
-    if (role == HttpRole::SERVER) {
-      svr.stop();
-      if (serverThread.joinable()) {
-        serverThread.join();
-      }
-    } else if (role == HttpRole::CLIENT) {
-      delete cli;
-      cli = nullptr;
-    }
-  }
+  /**
+   * @brief Returns the waiting frame without copying it.
+   *
+   * The data points into this transport's internal buffer. It stays valid
+   * until releaseFrame() is called. Only call this after
+   * hasCompleteFrame() has returned true.
+   *
+   * @return The frame's data pointer and size.
+   */
+  RawData getFrame() override;
 
-  bool send(const SerializedData &data) override {
-    if (role == HttpRole::CLIENT) {
-      if (!cli) {
-        LOG(LogLevel::OP_ERROR, "HTTP CLIENT: client not initialized");
-        return false;
-      }
+  /**
+   * @brief Marks the waiting frame as consumed, so the next one can be
+   *        stored.
+   */
+  void releaseFrame() override;
 
-      auto res = cli->Post(targetPath.c_str(),
-                           reinterpret_cast<const char *>(data.data), data.size,
-                           "application/octet-stream");
-      if (!res) {
-        LOG(LogLevel::OP_ERROR, httplib::to_string(res.error()).c_str());
-        LOG(LogLevel::OP_ERROR,
-            "HTTP CLIENT: request failed (no response/timeout)");
-        return false;
-      }
-      if (res->status != 200) {
-        LOG(LogLevel::OP_ERROR, ("HTTP CLIENT: server responded with status " +
-                                 std::to_string(res->status))
-                                    .c_str());
-        return false;
-      }
-      if (!res->body.empty()) {
-        const size_t bodySize = res->body.size();
-        if (bodySize > ProtocolConstants::MAX_FRAME_SIZE) {
-          LOG(LogLevel::OP_WARNING,
-              "HTTP CLIENT: response frame too large, ignoring body");
-          return true; // We consider this a success since the request itself
-                       // succeeded
-        }
-        std::lock_guard<std::mutex> lock(slot.mtx);
-        if (!slot.ready) {
-          memcpy(slot.buffer, res->body.data(), bodySize);
-          slot.size = bodySize;
-          slot.ready = true;
-        }
-      }
-      return true;
-    }
-
-    LOG(LogLevel::OP_WARNING,
-        "HTTP SERVER: send() called but transport is in SERVER mode, ignoring");
-    return false;
-  }
-
-  void accumulate() override {
-    // intentionally empty because http doesn't operate by streaming bytes
-  }
-
-  bool hasCompleteFrame() const override {
-    std::lock_guard<std::mutex> lock(slot.mtx);
-    return slot.ready;
-  }
-
-  RawData getFrame() override {
-    RawData result;
-    result.data = slot.buffer;
-    result.size = slot.size;
-    return result;
-  }
-
-  void releaseFrame() override {
-    std::lock_guard<std::mutex> lock(slot.mtx);
-    slot.ready = false;
-    slot.size = 0;
-  }
+private:
+  struct Impl;
+  std::unique_ptr<Impl> impl;
 };
 #endif
