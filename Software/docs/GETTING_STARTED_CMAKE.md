@@ -15,7 +15,9 @@ how the library works.
 
 - **CMake 3.16** or higher — [cmake.org/download](https://cmake.org/download/)
 - **Python 3** — [python.org/downloads](https://www.python.org/downloads/)
-- **pyyaml**, **questionary**, **rich** — Python dependencies for the tools
+- **pyyaml**, **questionary**, **rich** — Python dependencies for the tools,
+  installed into a virtual environment in
+  [Step 2](#set-up-the-python-environment-one-time)
 - **Boost** (system component) — [boost.org](https://www.boost.org/)
 - **A C++17 compiler** — GCC, Clang, or MSVC
 - **Arduino IDE** (1.8.x or 2.x) or **Arduino CLI** — for flashing firmware
@@ -26,13 +28,9 @@ how the library works.
 
 ### Python packages
 
-```bash
-pip install pyyaml questionary rich
-```
-
-(Once you've cloned the repo in [Step 2](#step-2--clone-the-repository), you
-can instead run `pip install -r tools/requirements.txt` from `Software/` —
-same three packages, listed there for convenience.)
+Nothing to install yet. You'll set up a virtual environment for the tools
+inside the repo once you've cloned it, in
+[Step 2](#set-up-the-python-environment-one-time).
 
 ### Boost
 
@@ -64,6 +62,65 @@ installation instructions. Make sure `BOOST_ROOT` is set in your environment.
 git clone https://github.com/CezeriLab-EUL/OmniPlexus.git
 cd OmniPlexus/Software
 ```
+
+### Set up the Python environment (one time)
+
+The code generator runs as part of the CMake build. Install its Python
+packages into a virtual environment at `tools/venv`. CMake finds it and uses
+it automatically, so the build doesn't depend on which Python happens to be
+first on your PATH.
+
+Run these from `Software/`:
+
+**Linux / macOS:**
+
+```bash
+python3 -m venv tools/venv
+tools/venv/bin/pip install -r tools/requirements.txt
+```
+
+**Windows (PowerShell):**
+
+```powershell
+py -m venv tools\venv
+tools\venv\Scripts\pip install -r tools\requirements.txt
+```
+
+- `pyyaml` is required for the build.
+- `rich` is optional. Without it, the generator's output is plain text
+  without colours.
+- `questionary` is only needed for the interactive tools (ManifestAuthoring
+  and SessionBootstrap).
+
+To run the interactive tools with this environment, activate it first:
+`source tools/venv/bin/activate` on Linux/macOS, or
+`tools\venv\Scripts\Activate.ps1` in PowerShell.
+
+To make the build use a different Python, pass
+`-DPython3_EXECUTABLE=/path/to/python` when you configure. That always takes
+priority over `tools/venv`.
+
+**After a system Python upgrade** (for example a new Fedora or Ubuntu
+release), the venv stops working, because a venv only works with the Python
+version that created it. CMake detects this when you configure and stops with
+instructions. To fix it, recreate the venv from `Software/`:
+
+```bash
+# Linux / macOS
+rm -rf tools/venv
+python3 -m venv tools/venv
+tools/venv/bin/pip install -r tools/requirements.txt
+```
+
+```powershell
+# Windows (PowerShell)
+Remove-Item -Recurse -Force tools\venv
+py -m venv tools\venv
+tools\venv\Scripts\pip install -r tools\requirements.txt
+```
+
+Then delete the CMake cache (`CMakeCache.txt` in your build folder) and
+configure again.
 
 ---
 
@@ -408,6 +465,22 @@ Make sure Boost is installed and CMake can find it. On Linux install
 CMake could not find Python 3. Make sure it is installed and on your PATH.
 On some systems you may need `python3` instead of `python`.
 
+**`The Python virtual environment in tools/venv cannot be used`**
+The venv was created with a Python version that is no longer installed,
+usually after a system Python upgrade. Recreate it as described in
+[After a system Python upgrade](#set-up-the-python-environment-one-time),
+then delete the CMake cache and configure again.
+
+**`The code generator needs the Python package pyyaml`**
+The Python CMake chose doesn't have `pyyaml`. The error names that Python and
+lists the ways to fix it. The usual fix is to set up `tools/venv`
+([Step 2](#set-up-the-python-environment-one-time)), delete the CMake cache
+and configure again.
+
+**`The Python package rich is not installed`** (a warning)
+The build still works, but the generator prints plain text without colours.
+Install `rich` with the command shown in the warning if you want colours.
+
 **`GenerateCommands` fails with a YAML error**
 Run `--validate-only` to see the specific validation error:
 
@@ -415,11 +488,12 @@ Run `--validate-only` to see the specific validation error:
 python tools/CommandGenerator/generate.py --validate-only manifests/
 ```
 
-**`ModuleNotFoundError: No module named 'questionary'` (or `rich`)**
-You only need these two if you're using ManifestAuthoring or
-SessionBootstrap interactively — `GenerateCommands` itself only strictly
-needs `pyyaml` and `rich` (used for its own validation output). Either way,
-`pip install questionary rich` fixes it.
+**`ModuleNotFoundError: No module named 'questionary'`**
+`questionary` is only needed for ManifestAuthoring and SessionBootstrap.
+`GenerateCommands` itself only needs `pyyaml`; `rich` is optional. Activate
+`tools/venv` before running the interactive tools, or install everything into
+it with `tools/venv/bin/pip install -r tools/requirements.txt`
+(`tools\venv\Scripts\pip install -r tools\requirements.txt` on Windows).
 
 **Running `python -m ManifestAuthoring` or `python -m SessionBootstrap` fails
 with an import error**

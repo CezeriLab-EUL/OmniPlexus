@@ -1,7 +1,12 @@
 # Python dependencies for Software/tools/ (CommandGenerator, ManifestAuthoring).
 # This is not part of the C++ library itself — dev-tooling only.
 # Install with: pip install -r requirements.txt
+# Recommended: install them into tools/venv, which the CMake build picks up
+# automatically (see docs/GETTING_STARTED_CMAKE.md).
 
-pyyaml>=6.0      
-questionary>=2.0 
-rich>=13.0       
+# Required for the build: the code generator reads the YAML manifests.
+pyyaml>=6.0
+# Only needed for the interactive tools (ManifestAuthoring, SessionBootstrap).
+questionary>=2.0
+# Optional: coloured output. Without it, the tools print plain text.
+rich>=13.0

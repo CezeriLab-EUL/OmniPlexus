@@ -78,8 +78,12 @@ Software/
 git clone https://github.com/CezeriLab-EUL/OmniPlexus.git
 cd OmniPlexus/Software
 
-# Install the tools' Python dependencies
-pip install -r tools/requirements.txt
+# One time: create a Python environment for the tools and install their
+# dependencies (the CMake build picks up tools/venv automatically).
+# On Windows, see docs/GETTING_STARTED_CMAKE.md for the PowerShell commands.
+python3 -m venv tools/venv
+tools/venv/bin/pip install -r tools/requirements.txt
+source tools/venv/bin/activate
 
 # Author a manifest interactively...
 cd tools && python -m ManifestAuthoring ../manifests && cd ..

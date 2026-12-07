@@ -10,7 +10,172 @@ set(PREVIOUS_GENERATED_CONFIG "")
 
 find_package(Boost REQUIRED COMPONENTS system)
 
+# ── Python for the code generator ────────────────────────────────────────────
+# The generator runs during the build, so the Python CMake picks must have the
+# packages from tools/requirements.txt. Prefer the tools/venv virtual
+# environment when it exists; a -DPython3_EXECUTABLE=... from the user always
+# wins. Paths shown in messages are relative to Software/.
+set(OPX_TOOLS_VENV_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tools/venv")
+if(WIN32)
+  set(OPX_TOOLS_VENV_PYTHON "${OPX_TOOLS_VENV_DIR}/Scripts/python.exe")
+  set(OPX_TOOLS_VENV_PYTHON_REL [=[tools\venv\Scripts\python.exe]=])
+  set(OPX_TOOLS_VENV_PIP [=[tools\venv\Scripts\pip]=])
+  set(OPX_TOOLS_REQUIREMENTS_REL [=[tools\requirements.txt]=])
+  set(OPX_VENV_REMOVE_COMMAND [=[  Remove-Item -Recurse -Force tools\venv]=])
+  set(OPX_VENV_CREATE_COMMANDS [=[  py -m venv tools\venv
+  tools\venv\Scripts\pip install -r tools\requirements.txt]=])
+  set(OPX_SHELL_NAME "PowerShell")
+  set(OPX_RUN_PREFIX "& ") # PowerShell needs & to run a quoted path
+else()
+  set(OPX_TOOLS_VENV_PYTHON "${OPX_TOOLS_VENV_DIR}/bin/python3")
+  set(OPX_TOOLS_VENV_PYTHON_REL "tools/venv/bin/python3")
+  set(OPX_TOOLS_VENV_PIP "tools/venv/bin/pip")
+  set(OPX_TOOLS_REQUIREMENTS_REL "tools/requirements.txt")
+  set(OPX_VENV_REMOVE_COMMAND "  rm -rf tools/venv")
+  set(OPX_VENV_CREATE_COMMANDS "  python3 -m venv tools/venv
+  tools/venv/bin/pip install -r tools/requirements.txt")
+  set(OPX_SHELL_NAME "a terminal")
+  set(OPX_RUN_PREFIX "")
+endif()
+
+# Stops configuration with instructions for recreating tools/venv. The
+# arguments are joined into the reason text.
+function(opx_fail_recreate_tools_venv)
+  string(CONCAT reason ${ARGV})
+  message(FATAL_ERROR
+    "The Python virtual environment in tools/venv cannot be used: ${reason}.\n"
+    "This happens after a system Python upgrade: a venv only works with the "
+    "Python version that created it.\n"
+    "Recreate it. Run these in ${OPX_SHELL_NAME} from the Software/ folder "
+    "(all paths are relative to Software/):\n"
+    "${OPX_VENV_REMOVE_COMMAND}\n"
+    "${OPX_VENV_CREATE_COMMANDS}\n"
+    "Then delete the CMake cache (CMakeCache.txt in your build folder) and "
+    "configure again.")
+endfunction()
+
+# Python version the venv was created with, from tools/venv/pyvenv.cfg.
+set(OPX_TOOLS_VENV_VERSION "")
+set(OPX_TOOLS_VENV_VERSION_MM "")
+if(EXISTS "${OPX_TOOLS_VENV_DIR}/pyvenv.cfg")
+  file(STRINGS "${OPX_TOOLS_VENV_DIR}/pyvenv.cfg" _opx_venv_cfg_version
+       REGEX "^[ \t]*version(_info)?[ \t]*=")
+  if(_opx_venv_cfg_version MATCHES "=[ \t]*([0-9]+)\\.([0-9]+)(\\.[0-9]+)?")
+    set(OPX_TOOLS_VENV_VERSION
+        "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}${CMAKE_MATCH_3}")
+    set(OPX_TOOLS_VENV_VERSION_MM "${CMAKE_MATCH_1}.${CMAKE_MATCH_2}")
+  endif()
+endif()
+
+if(NOT DEFINED Python3_EXECUTABLE)
+  if(EXISTS "${OPX_TOOLS_VENV_PYTHON}")
+    set(Python3_EXECUTABLE "${OPX_TOOLS_VENV_PYTHON}")
+    message(STATUS "OmniPlexus: using the tools/venv Python for the code "
+                   "generator: ${OPX_TOOLS_VENV_PYTHON}")
+  elseif(EXISTS "${OPX_TOOLS_VENV_DIR}/pyvenv.cfg")
+    # The venv is there but its interpreter is gone (e.g. removed by a system
+    # Python upgrade).
+    if(NOT "${OPX_TOOLS_VENV_VERSION}" STREQUAL "")
+      opx_fail_recreate_tools_venv(
+        "it was created with Python ${OPX_TOOLS_VENV_VERSION}, but its "
+        "interpreter (${OPX_TOOLS_VENV_PYTHON_REL}) no longer exists")
+    else()
+      opx_fail_recreate_tools_venv(
+        "its interpreter (${OPX_TOOLS_VENV_PYTHON_REL}) no longer exists")
+    endif()
+  endif()
+endif()
+
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# Is the chosen Python the tools/venv one? Also true when the user passed
+# -DPython3_EXECUTABLE pointing into tools/venv. Compares the environment
+# folder (two levels above the executable) without resolving symlinks,
+# because a venv's python is usually a symlink to the system Python.
+set(OPX_USING_TOOLS_VENV FALSE)
+file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" _opx_python_path)
+get_filename_component(_opx_python_env "${_opx_python_path}" DIRECTORY)
+get_filename_component(_opx_python_env "${_opx_python_env}" DIRECTORY)
+get_filename_component(_opx_python_env "${_opx_python_env}" ABSOLUTE)
+get_filename_component(_opx_venv_dir "${OPX_TOOLS_VENV_DIR}" ABSOLUTE)
+if(WIN32)
+  string(TOLOWER "${_opx_python_env}" _opx_python_env)
+  string(TOLOWER "${_opx_venv_dir}" _opx_venv_dir)
+endif()
+if("${_opx_python_env}" STREQUAL "${_opx_venv_dir}")
+  set(OPX_USING_TOOLS_VENV TRUE)
+endif()
+file(TO_NATIVE_PATH "${Python3_EXECUTABLE}" _opx_python_native)
+
+# 1. The venv must match the Python version it was created with.
+set(_opx_python_mm "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}")
+if(OPX_USING_TOOLS_VENV
+   AND NOT "${OPX_TOOLS_VENV_VERSION_MM}" STREQUAL ""
+   AND NOT "${OPX_TOOLS_VENV_VERSION_MM}" STREQUAL "${_opx_python_mm}")
+  opx_fail_recreate_tools_venv(
+    "it was created with Python ${OPX_TOOLS_VENV_VERSION}, but its "
+    "interpreter now runs Python ${Python3_VERSION}")
+endif()
+
+# 2. pyyaml is required: the generator reads the YAML manifests.
+execute_process(
+  COMMAND "${Python3_EXECUTABLE}" -c "import yaml"
+  RESULT_VARIABLE _opx_yaml_result
+  OUTPUT_QUIET ERROR_QUIET)
+if(NOT _opx_yaml_result EQUAL 0)
+  if(OPX_USING_TOOLS_VENV)
+    message(FATAL_ERROR
+      "The code generator needs the Python package pyyaml, but the Python "
+      "CMake chose cannot import it.\n"
+      "Python used: ${_opx_python_native} (Python ${Python3_VERSION}, the "
+      "tools/venv virtual environment)\n"
+      "Install the tool dependencies into the venv. Run this in "
+      "${OPX_SHELL_NAME} from the Software/ folder (paths are relative to "
+      "Software/):\n"
+      "  ${OPX_TOOLS_VENV_PIP} install -r ${OPX_TOOLS_REQUIREMENTS_REL}\n"
+      "Then configure again.")
+  else()
+    message(FATAL_ERROR
+      "The code generator needs the Python package pyyaml, but the Python "
+      "CMake chose cannot import it.\n"
+      "Python used: ${_opx_python_native} (Python ${Python3_VERSION})\n"
+      "Fix it in one of these ways:\n"
+      "1. Recommended: create the tools/venv virtual environment, which CMake "
+      "uses automatically. Run these in ${OPX_SHELL_NAME} from the Software/ "
+      "folder (paths are relative to Software/):\n"
+      "${OPX_VENV_CREATE_COMMANDS}\n"
+      "Then delete the CMake cache (CMakeCache.txt in your build folder) "
+      "and configure again.\n"
+      "2. Install pyyaml into the Python above:\n"
+      "  ${OPX_RUN_PREFIX}\"${_opx_python_native}\" -m pip install pyyaml\n"
+      "Some Linux distributions block pip for the system Python; use "
+      "option 1 if yours does.\n"
+      "3. Point CMake at a Python that already has pyyaml:\n"
+      "  cmake -DPython3_EXECUTABLE=<path to python> <source folder>")
+  endif()
+endif()
+
+# 3. rich is optional: without it the generator prints plain text.
+execute_process(
+  COMMAND "${Python3_EXECUTABLE}" -c "import rich"
+  RESULT_VARIABLE _opx_rich_result
+  OUTPUT_QUIET ERROR_QUIET)
+if(NOT _opx_rich_result EQUAL 0)
+  if(OPX_USING_TOOLS_VENV)
+    message(WARNING
+      "The Python package rich is not installed in tools/venv. The code "
+      "generator still works, but its output will be plain text without "
+      "colours. For coloured output, run this in ${OPX_SHELL_NAME} from the "
+      "Software/ folder (paths are relative to Software/):\n"
+      "  ${OPX_TOOLS_VENV_PIP} install rich")
+  else()
+    message(WARNING
+      "The Python package rich is not installed for ${_opx_python_native}. "
+      "The code generator still works, but its output will be plain text "
+      "without colours. For coloured output, run:\n"
+      "  ${OPX_RUN_PREFIX}\"${_opx_python_native}\" -m pip install rich")
+  endif()
+endif()
 
 # Discover all device YAML files in manifests/
 file(GLOB DEVICE_MANIFEST_FILES CONFIGURE_DEPENDS
