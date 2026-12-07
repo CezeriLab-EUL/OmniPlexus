@@ -36,6 +36,9 @@ struct PcTcpTransport::Impl {
 
   std::thread acceptThread;
   mutable std::mutex socketMutex;
+  // Set when `socket` is replaced by a new connection, so bytesAvailable()
+  // can drop a frame half-received from the old one. Guarded by socketMutex.
+  bool newConnection = false;
 
   std::atomic<bool> clientConnected{false};
 
@@ -94,6 +97,7 @@ struct PcTcpTransport::Impl {
         socket.close(ec);
       }
       boost::asio::connect(socket, endpoints);
+      newConnection = true;
       clientConnected = true;
       reconnectAttempts = 0;
       giveUp = false;
@@ -118,6 +122,7 @@ struct PcTcpTransport::Impl {
               socket.close(ec);
             }
             socket = std::move(newSocket);
+            newConnection = true;
             clientConnected = true;
           }
           LOG(LogLevel::OP_INFO, "TCP SERVER: client connected");
@@ -273,18 +278,31 @@ uint16_t PcTcpTransport::bytesAvailable() {
   stagingHead = 0;
   stagingTail = 0;
 
-  boost::system::error_code ec;
-  const size_t available = impl->socket.available(ec);
-  if (ec || available == 0)
-    return 0;
+  // In server role the accept thread can replace the socket at any time, so
+  // read it only under socketMutex. Never called with socketMutex already
+  // held: accumulate() releases it before calling
+  // AbstractTransport::accumulate().
+  size_t bytesRead = 0;
+  {
+    std::lock_guard<std::mutex> lock(impl->socketMutex);
+    if (impl->newConnection) {
+      impl->newConnection = false;
+      discardPartialFrame();
+    }
 
-  const size_t toRead = std::min(available, sizeof(stagingBuffer));
+    boost::system::error_code ec;
+    const size_t available = impl->socket.available(ec);
+    if (ec || available == 0)
+      return 0;
 
-  const size_t bytesRead =
-      impl->socket.read_some(boost::asio::buffer(stagingBuffer, toRead), ec);
+    const size_t toRead = std::min(available, sizeof(stagingBuffer));
 
-  if (ec || bytesRead == 0)
-    return 0;
+    bytesRead =
+        impl->socket.read_some(boost::asio::buffer(stagingBuffer, toRead), ec);
+
+    if (ec || bytesRead == 0)
+      return 0;
+  }
 
   stagingTail = static_cast<uint16_t>(bytesRead);
   return stagingTail;

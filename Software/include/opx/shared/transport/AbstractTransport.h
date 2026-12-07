@@ -37,6 +37,14 @@ protected:
 
   virtual uint8_t readByte() = 0;
 
+  /// Discards a partially received frame, e.g. after the underlying
+  /// connection was replaced. A complete frame waiting to be consumed
+  /// (FRAME_READY) is kept: resetting it would leave frameConsumed
+  /// false and block every later frame.
+  void discardPartialFrame() {
+    if (state != AccumulatorState::FRAME_READY) reset();
+  }
+
 public:
   bool send(const SerializedData &data) override = 0;
 
