@@ -33,8 +33,11 @@ public:
    * @brief Creates a server listening on all interfaces.
    *
    * The server runs on a background thread, so the caller's loop stays free.
+   * The constructor returns once the server is listening.
    *
    * @param port TCP port to listen on.
+   * @throws std::runtime_error if the server cannot listen on the port (for
+   *         example, it is already in use).
    */
   explicit PcHttpTransport(uint16_t port);
 

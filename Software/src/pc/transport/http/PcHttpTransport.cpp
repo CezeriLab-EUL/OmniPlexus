@@ -13,6 +13,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include <thread>
 
@@ -51,8 +52,9 @@ struct PcHttpTransport::Impl {
 
   explicit Impl(HttpRole role) : role(role) {}
 
-  // Registers the POST handler and starts the server thread. Both lambdas
-  // capture this Impl, not the outer PcHttpTransport.
+  // Registers the POST handler, starts the server thread and waits until the
+  // server is listening. Both lambdas capture this Impl, not the outer
+  // PcHttpTransport. Throws std::runtime_error if the port can't be bound.
   void startServer() {
     svr.Post(targetPath.c_str(), [this](const httplib::Request &req,
                                         httplib::Response &res) {
@@ -91,6 +93,17 @@ struct PcHttpTransport::Impl {
       svr.listen("0.0.0.0", listenPort);
       serverRunning = false;
     });
+
+    // Returns once the server is listening, or once binding the port failed
+    // (listen() then returns and the thread ends). Waiting here also means
+    // the destructor's svr.stop() can't run before listen() has started,
+    // which used to leave the server running and the join hanging.
+    svr.wait_until_ready();
+    if (!svr.is_running()) {
+      serverThread.join();
+      throw std::runtime_error("HTTP SERVER: could not listen on port " +
+                               std::to_string(listenPort));
+    }
   }
 };
 

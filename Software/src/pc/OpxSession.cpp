@@ -16,6 +16,7 @@
 #include "opx/pc/transport/tcp/PcTcpTransport.h"
 #include "opx/shared/interfaces/IConnectable.h"
 #include <chrono>
+#include <string>
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Construction / Destruction
@@ -74,9 +75,10 @@ bool OpxSession::beginSerial(const char *port, uint32_t baudRate,
 
   PcSerialTransport *transport = nullptr;
 
-  // Unlike TCP and HTTP, PcSerialTransport throws a
-  // boost::system::system_error if the port doesn't exist or is already in use.
-  // We catch it here to maintain our no-exceptions contract with the frontend.
+  // PcSerialTransport throws a boost::system::system_error if the port doesn't
+  // exist or is already in use (the TCP and HTTP servers throw too, if they
+  // can't listen on their port). We catch it here to maintain our
+  // no-exceptions contract with the frontend.
 
   try {
     transport = new PcSerialTransport(port, baudRate);
@@ -111,7 +113,20 @@ bool OpxSession::beginTcpServer(uint16_t port, uint8_t instance) {
     return false;
   }
 
-  auto *transport = new PcTcpTransport(port);
+  PcTcpTransport *transport = nullptr;
+
+  // Throws if the port can't be bound (e.g. already in use); see the note in
+  // beginSerial().
+  try {
+    transport = new PcTcpTransport(port);
+  } catch (const std::exception &e) {
+    LOG(LogLevel::OP_ERROR,
+        ("OpxSession: TCP server failed to start on port " +
+         std::to_string(port))
+            .c_str());
+    return false;
+  }
+
   return addTransport(transport, id);
 }
 
@@ -124,7 +139,20 @@ bool OpxSession::beginHttpServer(uint16_t port, uint8_t instance) {
     return false;
   }
 
-  auto *transport = new PcHttpTransport(port);
+  PcHttpTransport *transport = nullptr;
+
+  // Throws if the port can't be bound (e.g. already in use); see the note in
+  // beginSerial().
+  try {
+    transport = new PcHttpTransport(port);
+  } catch (const std::exception &e) {
+    LOG(LogLevel::OP_ERROR,
+        ("OpxSession: HTTP server failed to start on port " +
+         std::to_string(port))
+            .c_str());
+    return false;
+  }
+
   return addTransport(transport, id);
 }
 
