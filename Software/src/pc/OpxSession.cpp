@@ -50,15 +50,14 @@ bool OpxSession::beginTcpClient(const char *host, uint16_t port,
 
   auto *transport =
       new PcTcpTransport(host, port, maxReconnectAttempts, reconnectDelayMs);
-  // PcTcpTransport attempts connection in its constructor but doesn't throw on
-  // failure — it sets an internal flag instead. We check IConnectable here to
-  // catch that failure and report it cleanly before the transport enters the
-  // slot.
-  auto *connectable = dynamic_cast<IConnectable *>(transport);
-  if (connectable && !connectable->isConnected()) {
-    LOG(LogLevel::OP_ERROR, "OpxSession: TCP connection failed.");
-    delete transport;
-    return false;
+  // PcTcpTransport tries to connect in its constructor but doesn't throw on
+  // failure. If that first attempt fails, keep the transport anyway: it
+  // retries from accumulate() (called by the listener thread), up to
+  // maxReconnectAttempts, reconnectDelayMs apart. isConnected(OPX_TCP)
+  // reports when the connection is up.
+  if (!transport->isConnected()) {
+    LOG(LogLevel::OP_WARNING,
+        "OpxSession: TCP connection failed, will keep retrying.");
   }
   return addTransport(transport, id);
 }
