@@ -8,6 +8,7 @@
 
 #if OPX_HAS_FREERTOS
 #include "opx/shared/interfaces/IMutex.h"
+#include "opx/shared/utils/Logger.h"
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
@@ -23,10 +24,11 @@
  * low-priority task holding the lock is temporarily raised to the priority
  * of a higher-priority task waiting for it. It is not recursive. FreeRTOS
  * mutexes can't be used from an interrupt handler (ISR), so don't call
- * lock() or unlock() there.
+ * lock() or unlock() there. It can't be copied or moved.
  *
- * Don't copy it: a copy shares the same FreeRTOS mutex, and both copies
- * delete it when destroyed.
+ * If FreeRTOS can't create the mutex (its heap is full), the constructor
+ * logs an error and the object doesn't lock at all: lock() and unlock() do
+ * nothing, so OmniPlexus keeps running but without protection.
  *
  * @keywords ESP32, task, semaphore, priority inheritance, ISR
  */
@@ -34,8 +36,15 @@ class FreeRtosMutex : public IMutex {
   SemaphoreHandle_t mutex;
 
 public:
-  /// Creates the FreeRTOS mutex, allocating it from the FreeRTOS heap.
-  FreeRtosMutex() { mutex = xSemaphoreCreateMutex(); }
+  /// Creates the FreeRTOS mutex, allocating it from the FreeRTOS heap. Logs
+  /// an error if that fails.
+  FreeRtosMutex() {
+    mutex = xSemaphoreCreateMutex();
+    if (!mutex) {
+      LOG(LogLevel::OP_ERROR,
+          "FreeRtosMutex: could not create mutex, locking disabled");
+    }
+  }
 
   /// Deletes the FreeRTOS mutex. It must not be locked at this point.
   ~FreeRtosMutex() {
@@ -43,10 +52,26 @@ public:
       vSemaphoreDelete(mutex);
     }
   }
-  /// Waits, with no timeout, until the calling task holds the lock.
-  void lock() override { xSemaphoreTake(mutex, portMAX_DELAY); }
 
-  /// Releases the lock held by the calling task.
-  void unlock() override { xSemaphoreGive(mutex); }
+  FreeRtosMutex(const FreeRtosMutex &) = delete;
+  FreeRtosMutex &operator=(const FreeRtosMutex &) = delete;
+  FreeRtosMutex(FreeRtosMutex &&) = delete;
+  FreeRtosMutex &operator=(FreeRtosMutex &&) = delete;
+
+  /// Waits, with no timeout, until the calling task holds the lock. Does
+  /// nothing if the mutex couldn't be created.
+  void lock() override {
+    if (mutex) {
+      xSemaphoreTake(mutex, portMAX_DELAY);
+    }
+  }
+
+  /// Releases the lock held by the calling task. Does nothing if the mutex
+  /// couldn't be created.
+  void unlock() override {
+    if (mutex) {
+      xSemaphoreGive(mutex);
+    }
+  }
 };
 #endif
