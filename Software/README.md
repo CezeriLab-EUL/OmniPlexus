@@ -95,6 +95,18 @@ python generate_for_arduino.py --manifests-folder manifests/
 
 ---
 
+## Building the documentation
+
+The API reference is generated from the headers with Doxygen: run
+`cmake --build <build folder> --target docs`. The output goes to
+`<build folder>/docs/html/`. To run Doxygen by hand from this folder, use
+`mkdir -p build/docs && OPX_DOCS_DIR=build/docs doxygen docs/Doxyfile`. See
+[Building the documentation](../CONTRIBUTING.md#building-the-documentation)
+in CONTRIBUTING.md for what you need installed and how to write
+documentation comments.
+
+---
+
 ## License
 
 Mozilla Public License 2.0 (MPL-2.0) — see [LICENSE.txt](LICENSE.txt) for details.

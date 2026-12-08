@@ -348,3 +348,27 @@ install(EXPORT OmniPlexusTargets
         NAMESPACE OmniPlexus::
         DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/OmniPlexus
 )
+
+# ── API documentation (optional) ─────────────────────────────────────────────
+# `cmake --build <build folder> --target docs` runs Doxygen on docs/Doxyfile.
+# Not part of ALL: it only runs when asked for.
+find_package(Doxygen OPTIONAL_COMPONENTS dot)
+if(DOXYGEN_FOUND)
+  add_custom_target(docs
+          COMMAND ${CMAKE_COMMAND} -E make_directory
+                  ${CMAKE_CURRENT_BINARY_DIR}/docs
+          COMMAND ${CMAKE_COMMAND} -E env OPX_VERSION=${PROJECT_VERSION}
+                  OPX_DOCS_DIR=${CMAKE_CURRENT_BINARY_DIR}/docs
+                  ${DOXYGEN_EXECUTABLE} docs/Doxyfile
+          WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+          COMMENT "Generating API documentation in ${CMAKE_CURRENT_BINARY_DIR}/docs/html"
+          VERBATIM
+  )
+else()
+  message(STATUS "OmniPlexus: Doxygen not found, so the 'docs' target is "
+                 "unavailable. Install Doxygen, plus Graphviz for diagrams "
+                 "(Fedora: sudo dnf install doxygen graphviz; Debian/Ubuntu: "
+                 "sudo apt install doxygen graphviz; macOS: brew install "
+                 "doxygen graphviz; Windows: installers from doxygen.nl and "
+                 "graphviz.org), then configure again.")
+endif()

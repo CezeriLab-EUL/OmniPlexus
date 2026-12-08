@@ -1,0 +1,138 @@
+/*
+ * OmniPlexus tweaks on top of the doxygen-awesome theme.
+ *
+ * Loaded after the theme's files (see HTML_EXTRA_STYLESHEET in
+ * docs/Doxyfile), so these rules win. Don't edit the vendored theme files;
+ * change things here instead. Theme defaults are noted in each comment.
+ */
+
+html {
+    /* Line height of body text (paragraphs and lists). Theme: 27px. */
+    --content-line-height: 29px;
+
+    /* Line height in tables such as parameter lists and the file and
+       class lists. Theme: 24px. */
+    --table-line-height: 26px;
+}
+
+/*
+ * Member summary tables ("Public Member Functions" and so on). The theme
+ * pads these cells with its global spacing variables, so they are
+ * redefined here for these tables only. Menus, search and the sidebar keep
+ * the theme's spacing.
+ */
+table.memberdecls {
+    /* Space above and below the text in each row, and around the one-line
+       description under each member. Theme: 5px. */
+    --spacing-small: 8px;
+
+    /* Space at the left and right edges of each row, and between the
+       return type and the member name. Theme: 10px. */
+    --spacing-medium: 14px;
+}
+
+/*
+ * Space above each section heading ("Detailed Description", "Public Member
+ * Functions", ...). Doxygen's own stylesheet sets 1.75em, and the theme
+ * has no variable for it, so this is a plain rule.
+ */
+h2.groupheader {
+    margin-top: 2.5em;
+}
+
+/*
+ * Page outline (right-hand panel, PAGE_OUTLINE_PANEL = YES).
+ *
+ * What looked like a second scrollbar is the outline's "on screen" marker.
+ * Doxygen's navtree.js adds the class "vis" to every outline entry whose
+ * section is currently visible in the page; navtree.css only tints those
+ * entries. doxygen-awesome then draws the marker:
+ *   #page-nav ul.page-outline .vis::after
+ *     { position: absolute; left: 0; width: 4px;
+ *       background: var(--page-secondary-foreground-color); }
+ * so consecutive visible entries form one grey 4px bar at the panel's left
+ * edge, right beside the page content's scrollbar. With overlay scrollbars
+ * (Firefox on GNOME, macOS), which only appear on hover, that bar looks like
+ * a scrollbar of its own. The rules below restyle the marker as a highlight
+ * and keep the two apart. The outline's own scrolling is Doxygen's default.
+ */
+
+/* The theme moves the outline down by var(--spacing-large) but keeps
+   navtree.css's height: 100%, so its bottom 16px were cut off below the
+   panel. Subtract the offset. */
+#page-nav #page-nav-tree #page-nav-contents {
+    height: calc(100% - var(--spacing-large));
+}
+
+/* The marker: the theme's primary colour (follows light and dark mode), a
+   little thicker than the theme's 4px, and moved from the panel's edge to
+   just left of the entries' text (sections start 16px in, members 32px). */
+#page-nav ul.page-outline .vis::after {
+    left: 8px;
+    width: 5px;
+    background: var(--primary-color);
+}
+
+/* Round both corners at the top of the marker (first visible entry)... */
+#page-nav ul.page-outline .vis:not(.vis ~ .vis)::after {
+    border-top-left-radius: 3px;
+    border-top-right-radius: 3px;
+}
+
+/* ...and at the bottom (last visible entry). */
+#page-nav ul.page-outline .vis:not(:has(~ .vis))::after {
+    border-bottom-left-radius: 3px;
+    border-bottom-right-radius: 3px;
+}
+
+/* Space between the page content and the outline panel, so the content's
+   scrollbar never touches the panel. Only when the panel exists (pages
+   without an outline have no #page-nav) and is shown (the theme hides it
+   below 768px). */
+@media screen and (min-width: 768px) {
+    #doc-content:has(+ #page-nav) {
+        margin-right: var(--spacing-medium);
+    }
+}
+
+/*
+ * Let long outline labels wrap instead of running past the panel.
+ * navtree.css sets white-space: nowrap on each entry. Each entry is a
+ * div.item holding an indent span.arrow and the link; as a flex row, a
+ * wrapped label stays aligned with its indent instead of dropping below it.
+ */
+#page-nav ul.page-outline li {
+    white-space: normal;
+}
+
+#page-nav ul.page-outline div.item {
+    display: flex;
+}
+
+#page-nav ul.page-outline div.item .arrow {
+    flex: none;
+}
+
+#page-nav ul.page-outline li a {
+    min-width: 0;
+
+    /* Break long identifiers that have no spaces, e.g. long member names. */
+    overflow-wrap: anywhere;
+
+    /* The theme gives each entry line-height: calc(2 * var(--toc-font-size)),
+       which would also space out the lines of a wrapped label. Use a normal
+       line height and put the rest in padding, so single-line entries keep
+       the theme's height (2 x --toc-font-size). */
+    line-height: 1.4;
+    padding: calc(0.3 * var(--toc-font-size)) 0;
+}
+
+/*
+ * Hide the "Additional Inherited Members" section on class pages. Doxygen
+ * 1.18's layout file has no element for it, so it is hidden here. Inherited
+ * members are still listed on the base class's page and in the
+ * "List of all members" page.
+ */
+table.memberdecls:has(#header-inherited) {
+    display: none;
+}

@@ -13,16 +13,26 @@
 #include <memory>
 
 /**
- * @brief Raw TCP transport for PC hosts, in either server or client role.
+ * @brief Exchanges data between this PC program and one device or program
+ *        over TCP, as either the server or the client.
  *
- * Server role: listens on a port and accepts one peer at a time on a
- * background thread. A newly accepted peer replaces the current one.
+ * Call accumulate() regularly: received data is read there, and in client
+ * role it is also where reconnect attempts happen.
  *
- * Client role: connects to a host and port, and reconnects from
- * accumulate() after a disconnect, up to a set number of attempts.
+ * Server role: listens on a port on every IPv4 interface and accepts
+ * connections in the background, one peer at a time. A new peer replaces the
+ * current one, and any data half-received from the old peer is dropped.
  *
- * The Boost.Asio socket, threads and connection state live in a private
- * Impl struct, so this header does not include Boost or <windows.h>.
+ * Client role: connects a socket to a host name or IP address and port. If
+ * the first connection fails or the connection drops, it tries to reconnect
+ * from accumulate(), at least reconnectDelayMs apart. After
+ * maxReconnectAttempts failed attempts it gives up and stays disconnected.
+ * After a drop it also makes one extra attempt straight away.
+ *
+ * isConnected() reports whether a peer is connected. To be told when the
+ * peer disconnects, register a function with onClientDisconnected().
+ *
+ * @keywords socket, IP address, hostname, reconnect, disconnect
  */
 class PcTcpTransport : public AbstractTransport, public IConnectable {
 public:
@@ -35,6 +45,9 @@ private:
   uint16_t stagingHead = 0;
   uint16_t stagingTail = 0;
 
+  // The Boost.Asio socket, threads and connection state live in Impl
+  // (defined in PcTcpTransport.cpp), so this header does not include Boost
+  // or <windows.h>.
   struct Impl;
   std::unique_ptr<Impl> impl;
 
@@ -66,7 +79,7 @@ public:
                  uint32_t reconnectDelayMs = 2000);
 
   /**
-   * @brief Closes the socket and, in server role, stops the accept thread.
+   * @brief Closes the connection and, in server role, stops listening.
    */
   ~PcTcpTransport() override;
 
@@ -111,20 +124,24 @@ protected:
   /**
    * @brief Returns how many received bytes can be read with readByte().
    *
+   * @return Number of bytes available; 0 if none or on a read error.
+   *
+   * @internal
    * Returns the bytes left in the staging buffer if there are any. Otherwise
    * reads whatever the socket has waiting, up to one frame's worth, into the
    * staging buffer.
-   *
-   * @return Number of bytes available; 0 if none or on a read error.
    */
   uint16_t bytesAvailable() override;
 
   /**
-   * @brief Returns the next byte from the staging buffer.
+   * @brief Returns the next received byte.
    *
    * Only call this after bytesAvailable() has returned a non-zero count.
    *
    * @return The next received byte.
+   *
+   * @internal
+   * Reads from the staging buffer that bytesAvailable() filled.
    */
   uint8_t readByte() override { return stagingBuffer[stagingHead++]; }
 };

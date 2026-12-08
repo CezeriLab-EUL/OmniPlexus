@@ -110,6 +110,89 @@ Class declarations must include a Doxygen summary and any important usage or saf
 class SensorBus { /* ... */ };
 ```
 
+### Documentation comments
+
+- **Classes and functions:** use a `/** @brief ... */` block. Add `@param` for each parameter, `@return` for the return value and `@throws` for each exception the function can throw, wherever they apply.
+- **Data members:** use a `///<` comment after the member, on the same line.
+- **What to document:** every public class, function and member. Documenting private ones is optional.
+
+```cpp
+/**
+ * @brief Opens and configures the serial port.
+ *
+ * @param portName Port to open, e.g. "COM3" or "/dev/ttyUSB0".
+ * @param baudRate Baud rate, e.g. 115200.
+ * @throws boost::system::system_error if the port cannot be opened.
+ */
+PcSerialTransport(const std::string &portName, uint32_t baudRate);
+
+uint16_t heartbeatTimeoutMs = 3000; ///< Time without a heartbeat before the link counts as lost.
+```
+
+**Write for users of the entity.** `/** ... */` comments are published in the API documentation, so write them for people *using* the class or function: what it does, how to call it, and what to expect (errors, threading, timing, reconnects). Notes for contributors, such as how it works inside or why it is built that way, go in plain `//` comments in the code, or after `@internal` at the end of the doc comment. Doxygen leaves everything after `@internal` out of the published docs.
+
+**Read the implementation first.** Before writing a `@brief` or `@keywords`, read the code the entity runs, not just its declaration, so the comment describes what it really does.
+
+**`@brief`:** start with a verb and say what the entity does *for the user*, not how it works inside.
+
+- Good: "Sends commands to devices and waits for their replies."
+- Bad: "Manages the command queue and ACK tracking."
+
+**`@keywords`:** a comma-separated list of words a user might search for that aren't already in the brief. It renders as a "Keywords:" paragraph on the entity's page, and tools can read it from Doxygen's XML output.
+
+- Required on public classes.
+- Optional on functions. Add it when users would likely search for the function by another name.
+- Use 3 to 6 keywords.
+- Each keyword answers "what would someone type when they need this?", such as a synonym, the hardware it's used with, or the task it solves ("reconnect", "ESP32").
+- Each keyword must be justified by the description: a reader should see from the comment why it applies. If the link isn't visible there, either extend the description or drop the keyword.
+- No generic words that would match half the API, such as "class", "C++", "network" or "library".
+
+A complete example with both:
+
+```cpp
+/**
+ * @brief Drives a DC motor at a set speed and direction.
+ *
+ * Sends a PWM signal to an H-bridge motor driver, so the motor can run
+ * forward or in reverse. Speed changes ramp over rampTimeMs instead of
+ * jumping (a soft start), which limits current spikes.
+ *
+ * @keywords PWM, H-bridge, reverse, soft start
+ */
+class MotorController {
+public:
+  /**
+   * @brief Sets the target speed, ramping to it from the current speed.
+   *
+   * @param percent Speed from -100 (full reverse) to 100 (full forward).
+   *        Values outside that range are clamped.
+   */
+  void setSpeed(int8_t percent);
+
+  uint16_t rampTimeMs = 200; ///< Time to go from stop to full speed.
+};
+```
+
+### Building the documentation
+
+The API documentation is generated with [Doxygen](https://www.doxygen.nl/). Diagrams (class inheritance and include graphs) also need [Graphviz](https://graphviz.org/); without it, the pages are generated without diagrams.
+
+Build it with the CMake `docs` target:
+
+```bash
+cmake --build <build folder> --target docs
+```
+
+or run Doxygen directly from the `Software/` folder. The output folder is set with the `OPX_DOCS_DIR` environment variable, and it must exist first:
+
+```bash
+mkdir -p build/docs && OPX_DOCS_DIR=build/docs doxygen docs/Doxyfile
+```
+
+- The HTML output goes to `<build folder>/docs/html/` (open `index.html`). For a manual run as above, that's `Software/build/docs/html/`.
+- Warnings, including every public entity that is still undocumented, go to `<build folder>/docs/doxygen-warnings.log`. Check it for your changes before opening a PR.
+- The `docs` target only exists if CMake found Doxygen when you configured. If you install Doxygen later, configure again.
+
 ### Examples
 
 If your contribution introduces a new API, add a corresponding example to the `examples/` directory. Examples should be extensively commented so they can serve as a learning resource.

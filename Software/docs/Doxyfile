@@ -1,0 +1,176 @@
+# Doxygen configuration for the OmniPlexus API documentation.
+#
+# Run it from the Software/ folder, either through CMake:
+#   cmake --build <build folder> --target docs
+# or directly:
+#   mkdir -p build/docs && OPX_DOCS_DIR=build/docs doxygen docs/Doxyfile
+# Doxygen resolves the relative paths below from the folder it is run in.
+#
+# The output folder comes from the OPX_DOCS_DIR environment variable. The
+# CMake docs target sets it to <build folder>/docs and creates that folder.
+# Doxygen does not create missing parent folders, so when running it by hand,
+# create the folder first, as above.
+#
+# Only settings that differ from Doxygen's defaults are listed here, plus a
+# few defaults kept explicit because the project relies on them. Everything
+# else uses Doxygen's default. Comments sit on their own lines: Doxygen would
+# read a comment after a value as part of the value.
+
+#---------------------------------------------------------------------------
+# Project
+#---------------------------------------------------------------------------
+
+# Name shown at the top of every page.
+PROJECT_NAME           = "OmniPlexus"
+
+# One-line description shown under the name.
+PROJECT_BRIEF          = "cross-platform C++ robotics middleware"
+
+# Version, from the OPX_VERSION environment variable (set by the CMake docs
+# target; empty when Doxygen is run by hand).
+PROJECT_NUMBER         = $(OPX_VERSION)
+
+# Output folder, from the OPX_DOCS_DIR environment variable.
+OUTPUT_DIRECTORY       = $(OPX_DOCS_DIR)
+
+#---------------------------------------------------------------------------
+# Input
+#---------------------------------------------------------------------------
+
+# Public headers plus the Markdown guides.
+INPUT                  = include/opx README.md docs
+
+# Headers and Markdown only.
+FILE_PATTERNS          = *.h *.hpp *.md
+
+# Include the sub-folders of every INPUT folder.
+RECURSIVE              = YES
+
+# CDnC is developed separately and not documented here.
+EXCLUDE                = include/opx/embedded/transport/cdnc
+
+# Third-party code and generated code.
+EXCLUDE_PATTERNS       = */external/* */autogen/*
+
+# Use Software/README.md as the front page.
+USE_MDFILE_AS_MAINPAGE = README.md
+
+# Don't evaluate #if blocks, so PC-only and embedded-only code are both
+# documented.
+ENABLE_PREPROCESSING   = NO
+
+#---------------------------------------------------------------------------
+# What to extract
+#---------------------------------------------------------------------------
+
+# Only documented entities appear (also the default), so the undocumented
+# warnings work as a to-do list.
+EXTRACT_ALL            = NO
+
+# Leave private members out (also the default).
+EXTRACT_PRIVATE        = NO
+
+# Show file paths relative to include/, e.g. opx/pc/core/OpxSession.h.
+STRIP_FROM_PATH        = include
+
+# Show #include lines the way users write them, e.g. "opx/pc/...".
+STRIP_FROM_INC_PATH    = include
+
+# Start each "Detailed Description" with the brief (also the default).
+# Needed: DoxygenLayout.xml hides the brief at the top of class, namespace
+# and file pages, so this is where it appears.
+REPEAT_BRIEF           = YES
+
+#---------------------------------------------------------------------------
+# Custom commands
+#---------------------------------------------------------------------------
+
+# "@keywords a, b, c" becomes a "Keywords:" paragraph on the entity's page,
+# and a <simplesect kind="par"> titled "Keywords:" in the XML output.
+# ^^ inserts a line break, so the words form the paragraph under the title.
+ALIASES                = "keywords=@par Keywords:^^"
+
+#---------------------------------------------------------------------------
+# Warnings
+#---------------------------------------------------------------------------
+
+# Warn about undocumented public entities (also the default).
+WARN_IF_UNDOCUMENTED   = YES
+
+# Warn about documented functions with undocumented parameters or return
+# values.
+WARN_NO_PARAMDOC       = YES
+
+# Write warnings to a file instead of the terminal.
+WARN_LOGFILE           = $(OPX_DOCS_DIR)/doxygen-warnings.log
+
+# Only print warnings and errors, not progress messages.
+QUIET                  = YES
+
+#---------------------------------------------------------------------------
+# Output
+#---------------------------------------------------------------------------
+
+# HTML output, in $(OPX_DOCS_DIR)/html (also the default).
+GENERATE_HTML          = YES
+
+# No LaTeX/PDF output.
+GENERATE_LATEX         = NO
+
+# Section order on class, namespace and file pages: the detailed description
+# comes before the member summary. See the comment at the top of the file.
+LAYOUT_FILE            = docs/DoxygenLayout.xml
+
+# Navigation tree in a side panel. Required by the doxygen-awesome
+# sidebar-only layout.
+GENERATE_TREEVIEW      = YES
+
+# Page-outline panel on the right, listing the sections of the current page
+# (added in Doxygen 1.14; also the default). docs/theme/custom.css fixes the
+# double scrollbar it gets with the theme.
+PAGE_OUTLINE_PANEL     = YES
+
+# Search box in the HTML pages (also the default).
+SEARCHENGINE           = YES
+
+# doxygen-awesome theme, sidebar-only layout (vendored in
+# docs/theme/doxygen-awesome; see the README there), then the project's own
+# tweaks. custom.css must stay last so its overrides win.
+HTML_EXTRA_STYLESHEET  = docs/theme/doxygen-awesome/doxygen-awesome.css \
+                         docs/theme/doxygen-awesome/doxygen-awesome-sidebar-only.css \
+                         docs/theme/custom.css
+
+# Light base colors. The theme requires this with Doxygen 1.9.5 or newer.
+HTML_COLORSTYLE        = LIGHT
+
+# Keep the top navigation menu (also the default). Required by the theme.
+DISABLE_INDEX          = NO
+
+# Keep the menu above the tree view, not inside it (also the default). The
+# theme does not work with FULL_SIDEBAR = YES.
+FULL_SIDEBAR           = NO
+
+# XML output, for scripts that read the API (e.g. the @keywords entries).
+GENERATE_XML           = YES
+
+# XML goes to $(OPX_DOCS_DIR)/xml (also the default).
+XML_OUTPUT             = xml
+
+#---------------------------------------------------------------------------
+# Diagrams (need Graphviz's dot)
+#---------------------------------------------------------------------------
+
+# Use Graphviz's dot to draw the diagrams below.
+HAVE_DOT               = YES
+
+# Inheritance diagram for each class (also the default).
+CLASS_GRAPH            = YES
+
+# No member-relationship diagrams; they get large and add little.
+COLLABORATION_GRAPH    = NO
+
+# Which headers each file includes (also the default).
+INCLUDE_GRAPH          = YES
+
+# SVG diagrams: sharp at any zoom level.
+DOT_IMAGE_FORMAT       = svg
