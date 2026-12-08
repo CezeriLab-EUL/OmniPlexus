@@ -9,11 +9,6 @@
 #define OPX_HAS_WIFI 1
 #define OPX_HAS_HTTP 1
 #define OPX_HAS_SERIAL 1
-#elif defined(ESP8266)
-#define OPX_TARGET_ESP8266 1
-#define OPX_HAS_FREERTOS 1
-#define OPX_HAS_WIFI 1
-#define OPX_HAS_SERIAL 1
 #elif defined(__AVR__)
 #define OPX_TARGET_AVR 1
 #define OPX_HAS_SERIAL 1
