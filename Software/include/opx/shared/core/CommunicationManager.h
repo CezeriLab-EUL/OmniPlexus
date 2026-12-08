@@ -6,6 +6,7 @@
 
 #include "autogen/shared/CommandPacker.h"
 #include "opx/shared/core/TransportManager.h"
+#include "opx/shared/core/ValueSource.h"
 #include "opx/shared/core/platform.h" // IWYU pragma: keep
 #include "opx/shared/interfaces/IEncoder.h"
 #include "opx/shared/interfaces/IMutex.h"
@@ -67,6 +68,39 @@ private:
     static_cast<CommunicationManager *>(context)->onFrameReceived(tagged);
   }
 
+  // Checks that a command's packed bytes (commandType first, seqNum already
+  // removed) have exactly the length CommandPacker gives for its type. This
+  // is the same rule AbstractTransport uses to find where a COMMAND frame
+  // ends in a byte stream, so frames from transports that deliver whole
+  // frames (HTTP) are held to it too.
+  static bool hasExpectedCommandSize(const uint8_t *packed, uint8_t size) {
+    if (size < 2) {
+      return false;
+    }
+    const uint16_t commandType = static_cast<uint16_t>(packed[0]) |
+                                 (static_cast<uint16_t>(packed[1]) << 8);
+    const uint8_t packedSize = CommandPacker::packedSize(commandType);
+
+    if (packedSize == ProtocolConstants::STRING_SENTINEL) {
+      // stringParamOffset() counts from the start of the frame payload, which
+      // begins with seqNum, so the typeAndSize byte is at offset - 1 here. It
+      // must come after the seqNum and commandType (the command preamble).
+      const uint8_t offset = CommandPacker::stringParamOffset(commandType);
+      if (offset < ProtocolConstants::COMMAND_PREAMBLE_SIZE ||
+          offset - 1 >= size) {
+        return false;
+      }
+      ValueSource temp;
+      temp.setTypeAndSizeRaw(packed[offset - 1]);
+      return size == offset + temp.getDataSize();
+    }
+
+    // Unknown types (packedSize 0) carry only the commandType, as in
+    // AbstractTransport.
+    const uint8_t expected = (packedSize >= 2) ? packedSize : 2;
+    return size == expected;
+  }
+
   void onFrameReceived(const TaggedFrame &tagged) {
     if (forwardCallback) {
       forwardCallback(tagged, forwardCallbackContext);
@@ -85,7 +119,13 @@ private:
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
       PackedCommand packed;
       if (encoder->extractCommandPayload(frame, packed.paramBytes,
+                                         sizeof(packed.paramBytes),
                                          packed.paramSize, packed.seqNum)) {
+        if (!hasExpectedCommandSize(packed.paramBytes, packed.paramSize)) {
+          LOG(LogLevel::OP_ERROR,
+              "Command frame size doesn't match its command type, discarding");
+          return;
+        }
         packed.sourceTransportID = tagged.transportID;
         queue.push(packed);
       } else {

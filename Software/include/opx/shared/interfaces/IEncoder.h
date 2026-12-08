@@ -67,17 +67,20 @@ public:
    * deserializeCommand(), the parameters are left in their encoded form.
    *
    * @param frame One complete received frame.
-   * @param payloadOut Receives the encoded parameters. There is no size
-   *        argument, so it must have room for the largest payload a frame
-   *        can carry: ProtocolConstants::MAX_PAYLOAD_SIZE - 1 bytes.
+   * @param payloadOut Receives the encoded parameters.
+   * @param outCapacity Size of `payloadOut` in bytes. Implementations must
+   *        never write more than this.
    * @param payloadSizeOut Receives the number of bytes written to
    *        `payloadOut`.
-   * @param seqNUm Receives the command's sequence number.
-   * @return true if `frame` is a valid command frame; false otherwise.
+   * @param seqNum Receives the command's sequence number.
+   * @return true if `frame` is a valid command frame whose parameters fit in
+   *         `outCapacity` bytes; false otherwise, with nothing written to
+   *         `payloadOut`.
    */
   virtual bool extractCommandPayload(const RawData &frame, uint8_t *payloadOut,
+                                     size_t outCapacity,
                                      uint8_t &payloadSizeOut,
-                                     uint8_t &seqNUm) = 0;
+                                     uint8_t &seqNum) = 0;
 
   /**
    * @brief Encodes a response to a command into a frame.

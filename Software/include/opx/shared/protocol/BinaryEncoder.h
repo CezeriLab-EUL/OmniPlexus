@@ -158,7 +158,7 @@ public:
   }
 
   bool extractCommandPayload(const RawData &frame, uint8_t *payloadOut,
-                             uint8_t &payloadSizeOut,
+                             size_t outCapacity, uint8_t &payloadSizeOut,
                              uint8_t &seqNumOut) override {
     auto frameInfo =
         validateFrameHeader(frame, ProtocolConstants::FrameType::COMMAND);
@@ -176,9 +176,16 @@ public:
     if (!verifyCRC(frame, crcOffset))
       return false;
 
+    const size_t paramSize = payloadSize - 1; // -1 to skip seqNum
+    // payloadSizeOut is a uint8_t, so a size above 255 couldn't be reported.
+    if (paramSize > outCapacity || paramSize > 0xFF) {
+      LOG(LogLevel::OP_ERROR, "Command payload too large for buffer");
+      return false;
+    }
+
     seqNumOut = frame.data[frameInfo.payloadStart];
-    payloadSizeOut = static_cast<uint8_t>(payloadSize - 1); // -1 to skip seqNum
-    memcpy(payloadOut, &frame.data[frameInfo.payloadStart + 1], payloadSizeOut);
+    payloadSizeOut = static_cast<uint8_t>(paramSize);
+    memcpy(payloadOut, &frame.data[frameInfo.payloadStart + 1], paramSize);
 
     return true;
   }
