@@ -567,6 +567,14 @@ void OpxDevice::handleForwarding(const TaggedFrame &frame) {
     memcpy(toForward.data, frame.frame.data, frame.frame.size);
     toForward.size = frame.frame.size;
 
+    // Send under the same send mutex CommunicationManager uses, so on ESP32
+    // a forwarded frame can't be sent at the same time as a frame from
+    // loop(). Lock order: this runs inside cm->listen(), which already holds
+    // the listen mutex, so the order is always listen, then send. Nothing
+    // takes the listen mutex while holding the send mutex (cm->listen() is
+    // only called from update() and the listen task), so this can't
+    // deadlock.
+    sendMutex.lock();
     for (uint8_t i = 0; i < MAX_FORWARDING_PAIRS; i++) {
       if (!forwardingPairs[i].active)
         continue;
@@ -578,6 +586,7 @@ void OpxDevice::handleForwarding(const TaggedFrame &frame) {
       else if (src == b)
         tm.send(toForward, a);
     }
+    sendMutex.unlock();
   }
 }
 

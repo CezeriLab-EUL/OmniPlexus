@@ -29,10 +29,9 @@
  *   called. If accumulate() is called before releaseFrame(), data received
  *   meanwhile may be dropped; AbstractTransport drops it.
  * - On hosts that send and listen on separate threads (PC hosts and ESP32),
- *   send() can run at the same time as the receive functions, and on ESP32
- *   two send() calls can overlap when a device forwards frames between
- *   transports. send() should be safe to call from several threads at once.
- *   Calls to the receive functions never overlap.
+ *   send() can run at the same time as the receive functions, so the two
+ *   must not interfere. Calls to send() never overlap each other, and
+ *   neither do calls to the receive functions.
  *
  * @keywords custom transport, byte stream, Bluetooth, radio
  */
