@@ -22,6 +22,9 @@ private:
     uint8_t typeShift = 0;
     uint8_t transportID = 0;
     uint32_t lastSeenMs = 0;
+    // True once lastSeenMs holds a real clock reading. Kept separate because
+    // the clock can legitimately read 0 (at boot or after rollover).
+    bool seen = false;
     bool active = false;
   };
 
@@ -61,6 +64,7 @@ public:
     if (idx < 0)
       return;
     entries[idx].lastSeenMs = clock->millis();
+    entries[idx].seen = true;
   }
 
   void handleAnnounce(uint8_t typeShift, uint8_t transportID) {
@@ -69,8 +73,10 @@ public:
     if (idx >= 0) {
       entries[idx].transportID = transportID;
       // Update lastSeenMs on re-announce
-      if (clock)
+      if (clock) {
         entries[idx].lastSeenMs = clock->millis();
+        entries[idx].seen = true;
+      }
       return;
     }
 
@@ -86,6 +92,7 @@ public:
         entries[i].typeShift = typeShift;
         entries[i].transportID = transportID;
         entries[i].lastSeenMs = clock ? clock->millis() : 0;
+        entries[i].seen = clock != nullptr;
         count++;
         if (connectedCallback) {
           connectedCallback(typeShift, transportID, connectedCallbackContext);
@@ -120,7 +127,7 @@ public:
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
       if (!entries[i].active)
         continue;
-      if (entries[i].lastSeenMs == 0)
+      if (!entries[i].seen)
         continue; // never seen yet — skip
 
       const uint32_t elapsed = now - entries[i].lastSeenMs;
