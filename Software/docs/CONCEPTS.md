@@ -234,6 +234,9 @@ You never edit these files — they are always regenerated from your manifests.
 - `STRING` params must specify `maxLength`, up to a maximum of **16** —
   `ValueSource`'s underlying storage is a fixed 16 bytes, so a longer value
   can't actually be carried
+- A `STRING` param must be the command's last parameter, so a command has at
+  most one — the receiver finds where the command ends from the string's
+  length, which only works if nothing follows it
 
 ---
 

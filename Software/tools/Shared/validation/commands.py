@@ -116,6 +116,28 @@ def validate_param_ordering(
         )
 
 
+def validate_string_param_last(
+    params: list, cmd_name: str, result: ValidationResult
+) -> None:
+    """Validate that a STRING param, if any, is the command's last param.
+    A string has a variable length, and the receiver works out where the
+    command ends from the string's length byte (AbstractTransport's framing
+    and CommunicationManager::hasExpectedCommandSize both do this), which only
+    works when nothing follows the string. This also rules out two STRING
+    params in one command."""
+    for i, param in enumerate(params):
+        if param.get("type") != "STRING" or i == len(params) - 1:
+            continue
+        param_name = param.get("name") or f"[param_{i}]"
+        result.add_error(
+            f"Command '{cmd_name}' has STRING parameter '{param_name}' that is "
+            f"not the last parameter. A STRING parameter must be last (so a "
+            f"command can have at most one): the receiver finds where the "
+            f"command ends from the string's length, which only works if "
+            f"nothing follows it."
+        )
+
+
 def validate_param_names_unique(
     params: list, cmd_name: str, result: ValidationResult
 ) -> None:
@@ -207,6 +229,7 @@ def validate_commands(
             validate_param(param, name, j, result)
 
         validate_param_ordering(cmd["params"], name, result, max_optional)
+        validate_string_param_last(cmd["params"], name, result)
         validate_param_names_unique(cmd["params"], name, result)
 
         # ── description ───────────────────────────────────────────────────────
