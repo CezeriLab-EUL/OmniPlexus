@@ -20,13 +20,14 @@
  * after about 49.7 days. Callers measure elapsed time as `now - earlier` in
  * unsigned 32-bit arithmetic, which stays correct across the rollover.
  *
- * Unlike the other interfaces, it has no virtual destructor, so don't delete
- * an implementation through an IPlatformClock pointer.
- *
  * @keywords millis, timer, timeout, elapsed time, rollover
  */
 class IPlatformClock {
 public:
+  /// Virtual, so an implementation can be deleted through an IPlatformClock
+  /// pointer.
+  virtual ~IPlatformClock() = default;
+
   /**
    * @brief Returns the current time in milliseconds.
    *
