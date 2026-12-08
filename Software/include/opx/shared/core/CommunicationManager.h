@@ -102,11 +102,32 @@ private:
   }
 
   void onFrameReceived(const TaggedFrame &tagged) {
+    const RawData &frame = tagged.frame;
+
+    // Check COMMAND frames before forwarding them, so an invalid command is
+    // neither handled here nor passed on to another transport. Other frame
+    // types are forwarded as received.
+    PackedCommand packed;
+    const bool isCommand = ProtocolConstants::isValidFrameType(frame.data[0]) &&
+                           ProtocolConstants::decodeType(frame.data[0]) ==
+                               ProtocolConstants::FrameType::COMMAND;
+    if (isCommand) {
+      if (!encoder->extractCommandPayload(frame, packed.paramBytes,
+                                          sizeof(packed.paramBytes),
+                                          packed.paramSize, packed.seqNum)) {
+        LOG(LogLevel::OP_ERROR, "Failed to extract command payload from frame");
+        return;
+      }
+      if (!hasExpectedCommandSize(packed.paramBytes, packed.paramSize)) {
+        LOG(LogLevel::OP_ERROR,
+            "Command frame size doesn't match its command type, discarding");
+        return;
+      }
+    }
+
     if (forwardCallback) {
       forwardCallback(tagged, forwardCallbackContext);
     }
-
-    const RawData &frame = tagged.frame;
 
     if (!ProtocolConstants::isValidFrameType(frame.data[0])) {
       LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
@@ -117,20 +138,9 @@ private:
         ProtocolConstants::decodeType(frame.data[0]);
 
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
-      PackedCommand packed;
-      if (encoder->extractCommandPayload(frame, packed.paramBytes,
-                                         sizeof(packed.paramBytes),
-                                         packed.paramSize, packed.seqNum)) {
-        if (!hasExpectedCommandSize(packed.paramBytes, packed.paramSize)) {
-          LOG(LogLevel::OP_ERROR,
-              "Command frame size doesn't match its command type, discarding");
-          return;
-        }
-        packed.sourceTransportID = tagged.transportID;
-        queue.push(packed);
-      } else {
-        LOG(LogLevel::OP_ERROR, "Failed to extract command payload from frame");
-      }
+      // Already extracted and checked above.
+      packed.sourceTransportID = tagged.transportID;
+      queue.push(packed);
     } else if (frameType == ProtocolConstants::FrameType::RESPONSE) {
       CommandResponse response;
       if (encoder->deserializeResponse(frame, response)) {
