@@ -144,10 +144,10 @@ template <> struct TypeTraits<int32_t> {
  * advance, check getType() first.
  *
  * Strings are read with `static_cast<const char *>(v)`, which gives a
- * null-terminated C string, or unpackString(), which gives a string_view.
+ * null-terminated C string, or unpackString(), which gives a string_view of
+ * the characters; its size() is the string's length, not counting the null.
  * Both point into the ValueSource, so they are only valid while it exists
- * and isn't changed. Neither checks the type: on a numeric value they return
- * its raw bytes.
+ * and isn't changed. If the value isn't a string, both give an empty string.
  *
  * **The typeAndSize byte.** The first byte of a ValueSource, which is sent
  * before the value's bytes on the wire so the receiver knows how many follow
@@ -322,17 +322,18 @@ public:
   /// @brief Reads the value as a C string.
   ///
   /// The pointer is into this object, so it is only valid while the object
-  /// exists and isn't changed. The type isn't checked: for a numeric value
-  /// it points at the value's raw bytes.
-  /// @return The stored string, null-terminated.
-  operator const char *() const { return unpackString().data(); }
+  /// exists and isn't changed.
+  /// @return The stored string, null-terminated; "" if the value isn't a
+  ///         string.
+  operator const char *() const {
+    return getType() == ValueType::STRING ? reinterpret_cast<const char *>(data)
+                                          : "";
+  }
 
   /// @brief Reads the value as a string_view; same as unpackString().
-  /// @return A view of the stored string. Its size() counts the terminating
-  ///         null.
-  operator string_view() const {
-    return string_view(reinterpret_cast<const char *>(data), getDataSize());
-  }
+  /// @return A view of the stored characters, without the terminating null;
+  ///         an empty view if the value isn't a string.
+  operator string_view() const { return unpackString(); }
 
   /// @brief Sets the typeAndSize byte from a type and a size field.
   ///
@@ -499,12 +500,17 @@ public:
   /// @brief Reads the value as a string.
   ///
   /// The view points into this object, so it is only valid while the object
-  /// exists and isn't changed. The type isn't checked: for a numeric value
-  /// it covers the value's raw bytes, and for an empty value it is empty.
-  /// @return A view of the stored string. Its size() is the length plus 1:
-  ///         it counts the terminating null.
+  /// exists and isn't changed.
+  /// @return A view of the stored characters. Its size() is the string's
+  ///         length, not counting the terminating null. An empty view if the
+  ///         value isn't a string (ValueType::STRING).
   string_view unpackString() const {
-    return string_view(reinterpret_cast<const char *>(data), getDataSize());
+    if (getType() != ValueType::STRING) {
+      return string_view("", 0);
+    }
+    // The size field is the length; the '\0' after it isn't part of the view.
+    return string_view(reinterpret_cast<const char *>(data),
+                       typeAndSize & 0x0F);
   }
 
   /// @brief Empties the value (ValueType::EMPTY) and zeroes its bytes.
