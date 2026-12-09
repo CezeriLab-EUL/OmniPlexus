@@ -104,6 +104,12 @@ private:
   void onFrameReceived(const TaggedFrame &tagged) {
     const RawData &frame = tagged.frame;
 
+    // Check the size first: everything below reads frame.data[0].
+    if (frame.size == 0) {
+      LOG(LogLevel::OP_WARNING, "Received empty frame, discarding");
+      return;
+    }
+
     // Frames with an invalid type, and COMMAND frames that fail their checks,
     // are dropped before forwarding, so they are neither handled here nor
     // passed on to another transport. Other frames are forwarded as received.
