@@ -14,9 +14,8 @@
 #endif
 
 struct PackedCommand {
-  uint8_t paramBytes[MAX_PACKED_PARAM_SIZE];
-  ;
-  uint8_t paramSize;
+  uint8_t bytes[MAX_PACKED_COMMAND_SIZE];
+  uint8_t size;
   uint8_t seqNum;
   uint8_t sourceTransportID;
 };

@@ -123,13 +123,13 @@ private:
 
     PackedCommand packed;
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
-      if (!encoder->extractCommandPayload(frame, packed.paramBytes,
-                                          sizeof(packed.paramBytes),
-                                          packed.paramSize, packed.seqNum)) {
+      if (!encoder->extractCommandPayload(frame, packed.bytes,
+                                          sizeof(packed.bytes), packed.size,
+                                          packed.seqNum)) {
         LOG(LogLevel::OP_ERROR, "Failed to extract command payload from frame");
         return;
       }
-      if (!hasExpectedCommandSize(packed.paramBytes, packed.paramSize)) {
+      if (!hasExpectedCommandSize(packed.bytes, packed.size)) {
         LOG(LogLevel::OP_ERROR,
             "Command frame size doesn't match its command type, discarding");
         return;
@@ -457,7 +457,7 @@ public:
     PackedCommand packed;
     while (queue.pop(packed)) {
       Command cmd;
-      if (!CommandPacker::unpack(packed.paramBytes, packed.paramSize, cmd)) {
+      if (!CommandPacker::unpack(packed.bytes, packed.size, cmd)) {
         LOG(LogLevel::OP_ERROR, "Failed to unpack command from queue");
         continue;
       }

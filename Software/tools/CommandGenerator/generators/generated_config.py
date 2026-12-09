@@ -1,9 +1,9 @@
 from __future__ import annotations
-from utils import max_packed_param_size
+from utils import max_packed_command_size
 
 
 def generate(all_data: list[dict]) -> str:
-    max_size = max(max_packed_param_size(data) for data in all_data)
+    max_size = max(max_packed_command_size(data) for data in all_data)
 
     return f"""\
 //
@@ -17,6 +17,6 @@ def generate(all_data: list[dict]) -> str:
 
 // Size of the largest packed command (commandType + params) a receiver can
 // queue in this project, including SET_SETTING_<name> and protocol commands.
-// Used to size PackedCommand::paramBytes in CommandQueue.
-constexpr uint8_t MAX_PACKED_PARAM_SIZE = {max_size};
+// Used to size PackedCommand::bytes in CommandQueue.
+constexpr uint8_t MAX_PACKED_COMMAND_SIZE = {max_size};
 """

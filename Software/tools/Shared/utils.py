@@ -169,11 +169,11 @@ def largest_packed_size(params: list[dict]) -> int:
     )
 
 
-def max_packed_param_size(data: dict) -> int:
+def max_packed_command_size(data: dict) -> int:
     """Compute the largest packed command (commandType + params) the receiver
     can queue for a device: its manifest commands, the generated
     SET_SETTING_<name> commands and the protocol-level commands. Used to size
-    PackedCommand::paramBytes."""
+    PackedCommand::bytes."""
     # Protocol-level commands are always there, so this is the minimum. The
     # GET commands for telemetry and settings are just a commandType, which
     # is smaller.
