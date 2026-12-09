@@ -15,7 +15,8 @@ def generate(all_data: list[dict]) -> str:
 
 #include "opx/shared/core/platform.h"
 
-// Maximum packed parameter bytes across all commands and settings in this project.
+// Size of the largest packed command (commandType + params) a receiver can
+// queue in this project, including SET_SETTING_<name> and protocol commands.
 // Used to size PackedCommand::paramBytes in CommandQueue.
 constexpr uint8_t MAX_PACKED_PARAM_SIZE = {max_size};
 """

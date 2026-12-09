@@ -16,6 +16,14 @@ CATEGORY_TELEMETRY = 0x1
 CATEGORY_SETTING_GET = 0x2
 CATEGORY_SETTING_SET = 0x3
 
+COMMAND_TYPE_SIZE = 2  # commandType (uint16_t), first in every packed command
+MAX_STRING_LENGTH = 15  # most characters a ValueSource string holds, not counting its '\0'
+
+# Largest protocol-level command: ANNOUNCE, HEARTBEAT and HEARTBEAT_ACK carry
+# one uint8_t (typeShift). Keep in sync with PROTOCOL_PACKED_SIZE_CASES in
+# command_packer.py.
+MAX_PROTOCOL_COMMAND_SIZE = COMMAND_TYPE_SIZE + 1
+
 TYPE_SIZES: dict[str, int] = {
     "FLOAT": 4,
     "INT8": 1,
@@ -140,29 +148,44 @@ def min_payload_size(cmd: dict) -> int:
     return size
 
 
+def max_packed_value_size(type_str: str, max_length: int = MAX_STRING_LENGTH) -> int:
+    """Return the most bytes one param or setting value takes in a packed
+    command. A numeric value is just its type size. A STRING is its
+    typeAndSize byte + up to MAX_STRING_LENGTH characters + its '\\0'; a
+    longer maxLength doesn't count, as ValueSource cuts the string to 15."""
+    if type_str == "STRING":
+        return 1 + min(max_length, MAX_STRING_LENGTH) + 1
+    return type_size(type_str)
+
+
+def largest_packed_size(params: list[dict]) -> int:
+    """Return the most bytes pack() writes for a command with these params,
+    including the commandType."""
+    return COMMAND_TYPE_SIZE + sum(
+        max_packed_value_size(
+            p.get("type", ""), p.get("maxLength", MAX_STRING_LENGTH)
+        )
+        for p in params
+    )
+
+
 def max_packed_param_size(data: dict) -> int:
-    """Compute the maximum packed parameter size across all commands
-    and settings for a device. Used to size PackedCommand::paramBytes."""
-    max_size = 0
+    """Compute the largest packed command (commandType + params) the receiver
+    can queue for a device: its manifest commands, the generated
+    SET_SETTING_<name> commands and the protocol-level commands. Used to size
+    PackedCommand::paramBytes."""
+    # Protocol-level commands are always there, so this is the minimum. The
+    # GET commands for telemetry and settings are just a commandType, which
+    # is smaller.
+    max_size = MAX_PROTOCOL_COMMAND_SIZE
 
     for cmd in data.get("commands", []):
-        cmd_size = 0
-        for param in cmd.get("params", []):
-            t = param.get("type", "")
-            if t == "STRING":
-                max_len = param.get("maxLength", 15)
-                cmd_size += 1 + max_len  # typeAndSize byte + data
-            else:
-                cmd_size += type_size(t)
-        max_size = max(max_size, cmd_size)
+        max_size = max(max_size, largest_packed_size(cmd.get("params", [])))
 
+    # SET_SETTING_<name>: commandType + the value, laid out like a param.
     for setting in data.get("settings", []):
-        t = setting.get("type", "")
-        if t == "STRING":
-            setting_size = 1 + 15  # typeAndSize + max string length
-        else:
-            setting_size = type_size(t)
-        max_size = max(max_size, setting_size)
+        set_size = COMMAND_TYPE_SIZE + max_packed_value_size(setting.get("type", ""))
+        max_size = max(max_size, set_size)
 
     return max_size
 

@@ -1,14 +1,15 @@
 from __future__ import annotations
 from utils import (
+    COMMAND_TYPE_SIZE,
     CPP_DEFAULTS,
     CPP_SIZEOF,
     TYPE_SIZES,
     get_optional_param_index,
     format_default_value,
+    largest_packed_size,
+    max_packed_value_size,
     min_payload_size,
 )
-
-COMMAND_TYPE_SIZE = 2  # uint16_t
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -216,8 +217,7 @@ def _packed_size_for_cmd(cmd: dict) -> str:
     has_string = any(p["type"] == "STRING" for p in params)
     if has_string:
         return "0xFF"
-    size = COMMAND_TYPE_SIZE + sum(TYPE_SIZES.get(p["type"], 0) for p in params)
-    return str(size)
+    return str(largest_packed_size(params))
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -311,6 +311,8 @@ PROTOCOL_UNPACK_CASES = """\
             }
 """
 
+# The largest of these is MAX_PROTOCOL_COMMAND_SIZE in utils.py; keep them in
+# sync.
 PROTOCOL_PACKED_SIZE_CASES = """\
             case 0xFF00: return 2;
             case 0xFD00: return 2;
@@ -381,7 +383,7 @@ def generate(all_data: list[dict]) -> str:
             name = setting["name"]
             t = setting["type"]
             sz = CPP_SIZEOF.get(t, "")
-            type_size_val = COMMAND_TYPE_SIZE + TYPE_SIZES.get(t, 0)
+            type_size_val = COMMAND_TYPE_SIZE + max_packed_value_size(t)
 
             # GET — no params
             for switch_list, ret in [
