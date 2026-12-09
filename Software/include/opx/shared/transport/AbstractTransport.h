@@ -165,6 +165,13 @@ private:
           // Bytes already collected after header = preambleTarget (=
           // COMMAND_PREAMBLE_SIZE = 3).
           const uint8_t offset = CommandPacker::stringParamOffset(commandType);
+          // The typeAndSize byte can't be inside the preamble already read;
+          // a lower offset (e.g. 0 for no case) would wrap the subtraction.
+          if (offset < preambleTarget) {
+            LOG(LogLevel::OP_ERROR, "Invalid string param offset, resetting");
+            reset();
+            break;
+          }
           stringBytesUntilTypeAndSize = offset - preambleTarget;
           state = AccumulatorState::READING_STRING_TYPESIZE;
         } else if (remaining == 0) {
