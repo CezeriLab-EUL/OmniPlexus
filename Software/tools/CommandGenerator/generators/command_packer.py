@@ -4,13 +4,12 @@ from utils import (
     CPP_DEFAULTS,
     CPP_SIZEOF,
     TYPE_SIZES,
-    get_optional_param_index,
     format_default_value,
+    get_optional_param_index,
     largest_packed_size,
     max_packed_value_size,
     min_payload_size,
 )
-
 
 # ─────────────────────────────────────────────────────────────────────────────
 # pack() helpers
@@ -65,14 +64,14 @@ def _pack_case(device_name: str, cmd: dict) -> list[str]:
     lines.append(f"            case {device_name}CommandType::{name}: {{")
 
     if not params:
-        lines.append(f"                // No parameters")
-        lines.append(f"                return offset;")
+        lines.append("                // No parameters")
+        lines.append("                return offset;")
     else:
         for i, param in enumerate(params):
             lines.extend(_pack_param(i, param, i == optional_idx))
-        lines.append(f"                return offset;")
+        lines.append("                return offset;")
 
-    lines.append(f"            }}\n")
+    lines.append("            }\n")
     return lines
 
 
@@ -177,11 +176,11 @@ def _unpack_case(device_name: str, cmd: dict) -> list[str]:
     lines.append(f"            case {device_name}CommandType::{name}: {{")
 
     if not params:
-        lines.append(f"                // No parameters")
-        lines.append(f"                return true;")
+        lines.append("                // No parameters")
+        lines.append("                return true;")
     else:
         lines.append(f"                if (bufferSize < {min_size}) return false;")
-        lines.append(f"                size_t remainingBytes = bufferSize - offset;\n")
+        lines.append("                size_t remainingBytes = bufferSize - offset;\n")
 
         for i, param in enumerate(params):
             t = param["type"]
@@ -200,9 +199,9 @@ def _unpack_case(device_name: str, cmd: dict) -> list[str]:
 
             lines.append("")
 
-        lines.append(f"                return true;")
+        lines.append("                return true;")
 
-    lines.append(f"            }}\n")
+    lines.append("            }\n")
     return lines
 
 
@@ -332,6 +331,10 @@ def generate(all_data: list[dict]) -> str:
     unpack_cases: list[str] = [PROTOCOL_UNPACK_CASES]
     packed_size_cases: list[str] = [PROTOCOL_PACKED_SIZE_CASES]
     string_offset_cases: list[str] = []
+    # Commands whose packedSize() is 0xFF, and those with a stringParamOffset()
+    # case; every one of the first must be in the second.
+    string_size_cmds: list[str] = []
+    string_offset_cmds: set[str] = set()
 
     for data in all_data:
         device_name = data["device"]
@@ -351,6 +354,8 @@ def generate(all_data: list[dict]) -> str:
             packed_size_cases.append(
                 f"            case {device_name}CommandType::{name}: return {size_expr};"
             )
+            if size_expr == "0xFF":
+                string_size_cmds.append(f"{device_name}CommandType::{name}")
 
             # stringParamOffset()
             offset = _string_param_offset(cmd)
@@ -358,6 +363,7 @@ def generate(all_data: list[dict]) -> str:
                 string_offset_cases.append(
                     f"            case {device_name}CommandType::{name}: return {offset};"
                 )
+                string_offset_cmds.add(f"{device_name}CommandType::{name}")
 
         # Telemetry GET cases — no parameters
         for src in data.get("telemetry", []):
@@ -428,6 +434,16 @@ def generate(all_data: list[dict]) -> str:
                 packed_size_cases.append(
                     f"            case {device_name}CommandType::SET_SETTING_{name}: return 0xFF;"
                 )
+                string_size_cmds.append(f"{device_name}CommandType::SET_SETTING_{name}")
+                # The SET command carries the setting's value as its only param.
+                set_offset = _string_param_offset({"params": [setting]})
+                if set_offset is not None:
+                    string_offset_cases.append(
+                        f"            case {device_name}CommandType::SET_SETTING_{name}: return {set_offset};"
+                    )
+                    string_offset_cmds.add(
+                        f"{device_name}CommandType::SET_SETTING_{name}"
+                    )
             else:
                 set_pack = (
                     f"            case {device_name}CommandType::SET_SETTING_{name}: {{\n"
@@ -452,6 +468,13 @@ def generate(all_data: list[dict]) -> str:
 
             pack_cases.append(set_pack)
             unpack_cases.append(set_unpack)
+
+    missing = [c for c in string_size_cmds if c not in string_offset_cmds]
+    if missing:
+        raise RuntimeError(
+            "CommandPacker: packedSize() returns 0xFF (string) but "
+            "stringParamOffset() has no case for: " + ", ".join(missing)
+        )
 
     pack_body = "\n".join(pack_cases)
     unpack_body = "\n".join(unpack_cases)
