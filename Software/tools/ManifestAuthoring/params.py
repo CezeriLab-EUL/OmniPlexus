@@ -37,7 +37,7 @@ def build_param(
 
         max_length = None
         if type_str == "STRING":
-            max_length = prompt_int("  Max string length", min_val=1, max_val=16)
+            max_length = prompt_int("  Max string length", min_val=1, max_val=15)
 
         allow_optional = not has_optional_already
         required = True

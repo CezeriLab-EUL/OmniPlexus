@@ -51,8 +51,8 @@ commands:
       - name: message
         type: STRING
         required: true
-        maxLength: 16
-        description: Message to display (max 16 chars)
+        maxLength: 15
+        description: Message to display (max 15 chars)
 
   # A command with an optional parameter and a default value
   - id: 4
