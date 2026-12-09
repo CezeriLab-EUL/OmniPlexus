@@ -395,6 +395,48 @@ public:
   /// @return The 16-byte data buffer. Writing past 16 bytes overflows it.
   uint8_t *getDataMutable() { return data; }
 
+  /**
+   * @brief Checks that a received value is well formed before a decoder
+   *        stores it.
+   *
+   * Call it on every value read from the wire, before copying its bytes in
+   * with setTypeAndSizeRaw() and getDataMutable(), and reject the frame if it
+   * returns false. A malformed typeAndSize byte can make getDataSize() larger
+   * than the 16-byte data buffer, and a string without its terminating null
+   * would be read past the end of the buffer.
+   *
+   * Accepts exactly what OmniPlexus senders produce:
+   * - ValueType::EMPTY or one of the seven numeric types, with a size field
+   *   of 0 (a single value; arrays aren't supported).
+   * - ValueType::STRING whose last data byte, at the index given by the size
+   *   field, is a null.
+   *
+   * Type codes 9 to 15 are rejected. Nothing is repaired: a string without
+   * its null is rejected, not terminated.
+   *
+   * @param typeAndSize The typeAndSize byte as received.
+   * @param bytes The value's data bytes as received. As many bytes as
+   *        `typeAndSize` says (getDataSize()) must be readable; only a
+   *        string's last byte is read.
+   * @return true if the value is well formed; false otherwise.
+   *
+   * @keywords validation, malformed, untrusted input, buffer overflow
+   */
+  static bool isValidWireValue(const uint8_t typeAndSize,
+                               const uint8_t *bytes) {
+    const uint8_t type = (typeAndSize >> 4) & 0x0F;
+    const uint8_t size = typeAndSize & 0x0F;
+
+    if (type == static_cast<uint8_t>(ValueType::STRING)) {
+      return bytes != nullptr && bytes[size] == '\0';
+    }
+    if (type > static_cast<uint8_t>(ValueType::INT32)) {
+      return false; // codes 9-15
+    }
+    // EMPTY and the numeric types: a single value only.
+    return size == 0;
+  }
+
   /// @brief Stores a numeric value; same as assigning it.
   /// @tparam T One of the seven supported numeric types; others don't
   ///         compile.

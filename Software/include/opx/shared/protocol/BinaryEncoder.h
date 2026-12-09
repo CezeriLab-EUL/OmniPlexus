@@ -284,6 +284,11 @@ public:
       return false;
     }
 
+    if (!ValueSource::isValidWireValue(p[2], &p[3])) {
+      LOG(LogLevel::OP_ERROR, "Malformed telemetry value");
+      return false;
+    }
+
     memcpy(telemetryOut.getDataMutable(), &p[3], dataSize);
 
     return true;
@@ -339,6 +344,11 @@ public:
     const size_t dataSize = settingOut.getDataSize();
     if (dataSize + 3 > payloadSize) {
       LOG(LogLevel::OP_ERROR, "Invalid setting data size");
+      return false;
+    }
+
+    if (!ValueSource::isValidWireValue(p[2], &p[3])) {
+      LOG(LogLevel::OP_ERROR, "Malformed setting value");
       return false;
     }
 

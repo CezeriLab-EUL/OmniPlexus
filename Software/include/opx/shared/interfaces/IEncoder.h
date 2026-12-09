@@ -19,8 +19,9 @@
  * wire), ready for ITransport::send(). It returns a frame with size 0 if the value can't be
  * encoded; callers treat that as an error. Every deserialize function takes
  * one complete received frame and returns false if the frame is not of the
- * expected kind, is too short, or fails the integrity check (with
- * BinaryEncoder, a CRC-8 checksum). The output argument is only valid when it
+ * expected kind, is too short, fails the integrity check (with BinaryEncoder,
+ * a CRC-8 checksum), or holds a malformed value (see
+ * ValueSource::isValidWireValue()). The output argument is only valid when it
  * returns true.
  *
  * Threading: OmniPlexus encodes outgoing frames and decodes incoming ones
