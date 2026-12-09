@@ -80,6 +80,14 @@ def _pack_case(device_name: str, cmd: dict) -> list[str]:
 # ─────────────────────────────────────────────────────────────────────────────
 
 
+def _string_check(i: int, inner: str) -> str:
+    """Reject a received string param unless it is a well-formed STRING."""
+    return (
+        f"{inner}if (cmdOut.params[{i}].getType() != ValueType::STRING ||\n"
+        f"{inner}    !ValueSource::isValidWireValue(typeAndSize{i}, &buffer[offset])) return false;"
+    )
+
+
 def _unpack_string_param(i: int, is_optional: bool, default_val: str) -> list[str]:
     indent = "                "
     lines: list[str] = []
@@ -94,6 +102,7 @@ def _unpack_string_param(i: int, is_optional: bool, default_val: str) -> list[st
             f"{inner}const size_t strSize{i} = cmdOut.params[{i}].getDataSize();"
         )
         lines.append(f"{inner}if (remainingBytes < strSize{i}) return false;")
+        lines.append(_string_check(i, inner))
         lines.append(
             f"{inner}memcpy(cmdOut.params[{i}].getDataMutable(), &buffer[offset], strSize{i});"
         )
@@ -113,6 +122,7 @@ def _unpack_string_param(i: int, is_optional: bool, default_val: str) -> list[st
             f"{inner}const size_t strSize{i} = cmdOut.params[{i}].getDataSize();"
         )
         lines.append(f"{inner}if (remainingBytes < strSize{i}) return false;")
+        lines.append(_string_check(i, inner))
         lines.append(
             f"{inner}memcpy(cmdOut.params[{i}].getDataMutable(), &buffer[offset], strSize{i});"
         )
@@ -406,6 +416,8 @@ def generate(all_data: list[dict]) -> str:
                     f"                cmdOut.params[0].setTypeAndSizeRaw(typeAndSize);\n"
                     f"                const size_t strSize = cmdOut.params[0].getDataSize();\n"
                     f"                if (bufferSize - offset < strSize) return false;\n"
+                    f"                if (cmdOut.params[0].getType() != ValueType::STRING ||\n"
+                    f"                    !ValueSource::isValidWireValue(typeAndSize, &buffer[offset])) return false;\n"
                     f"                memcpy(cmdOut.params[0].getDataMutable(), &buffer[offset], strSize);\n"
                     f"                offset += strSize;\n"
                     f"                return true;\n"
