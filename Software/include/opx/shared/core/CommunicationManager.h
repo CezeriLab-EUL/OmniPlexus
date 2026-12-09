@@ -104,14 +104,19 @@ private:
   void onFrameReceived(const TaggedFrame &tagged) {
     const RawData &frame = tagged.frame;
 
-    // Check COMMAND frames before forwarding them, so an invalid command is
-    // neither handled here nor passed on to another transport. Other frame
-    // types are forwarded as received.
+    // Frames with an invalid type, and COMMAND frames that fail their checks,
+    // are dropped before forwarding, so they are neither handled here nor
+    // passed on to another transport. Other frames are forwarded as received.
+    if (!ProtocolConstants::isValidFrameType(frame.data[0])) {
+      LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
+      return;
+    }
+
+    const ProtocolConstants::FrameType frameType =
+        ProtocolConstants::decodeType(frame.data[0]);
+
     PackedCommand packed;
-    const bool isCommand = ProtocolConstants::isValidFrameType(frame.data[0]) &&
-                           ProtocolConstants::decodeType(frame.data[0]) ==
-                               ProtocolConstants::FrameType::COMMAND;
-    if (isCommand) {
+    if (frameType == ProtocolConstants::FrameType::COMMAND) {
       if (!encoder->extractCommandPayload(frame, packed.paramBytes,
                                           sizeof(packed.paramBytes),
                                           packed.paramSize, packed.seqNum)) {
@@ -128,14 +133,6 @@ private:
     if (forwardCallback) {
       forwardCallback(tagged, forwardCallbackContext);
     }
-
-    if (!ProtocolConstants::isValidFrameType(frame.data[0])) {
-      LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
-      return;
-    }
-
-    const ProtocolConstants::FrameType frameType =
-        ProtocolConstants::decodeType(frame.data[0]);
 
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
       // Already extracted and checked above.
