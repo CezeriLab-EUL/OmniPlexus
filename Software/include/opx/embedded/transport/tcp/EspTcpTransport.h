@@ -2,6 +2,15 @@
 // Created by dunamis on 29/04/2026.
 //
 
+/**
+ * @file
+ * @brief Declares EspTcpTransport, the ESP32 TCP transport, and TcpRole.
+ *
+ * TcpRole is defined only if the macro TCP_ROLE_DEFINED isn't defined yet,
+ * and this header then defines it, so another header can provide the same
+ * enum without a clash.
+ */
+
 #pragma once
 
 #include "opx/shared/core/Config.h" // IWYU pragma: keep
@@ -15,11 +24,49 @@
 
 #ifndef TCP_ROLE_DEFINED
 #define TCP_ROLE_DEFINED
-enum class TcpRole : uint8_t { CLIENT, SERVER };
+/// @brief Whether an EspTcpTransport is the TCP client or the server.
+enum class TcpRole : uint8_t {
+  CLIENT, ///< Connects to a server.
+  SERVER  ///< Listens for a client to connect.
+};
 #endif
 
+/**
+ * @brief Exchanges data between this ESP32 and one device or program over
+ *        TCP, as either the server or the client.
+ *
+ * Start WiFi first, by connecting to a network or starting an access point;
+ * the transport doesn't start it or wait for it. You don't normally create
+ * the transport yourself: OpxDevice::beginTcpServer() or
+ * OpxDevice::beginTcpClient() creates and registers it, and starts
+ * OmniPlexus's listen task, a FreeRTOS task on core 0 that calls
+ * accumulate() for every transport. Frames you send from `loop()` are sent
+ * on core 1.
+ *
+ * Server role: listens on a port on every interface and accepts one peer
+ * at a time. While a peer is connected, a new one isn't accepted until the
+ * current one disconnects. (PcTcpTransport does the opposite: a new peer
+ * replaces the current one.) Bytes half-received from a peer that
+ * disconnected aren't discarded, so the first frame from the next peer can
+ * be lost to a checksum error.
+ *
+ * Client role: connects to a host name or IP address and port, as
+ * PcTcpTransport does. If the first connection fails or the connection
+ * drops, accumulate() retries at least reconnectDelayMs apart. After
+ * maxReconnectAttempts failed attempts it gives up and stays disconnected
+ * until you create the transport again. After a drop it also makes one
+ * extra attempt straight away. Each attempt blocks the listen task while
+ * it connects, for up to about 3 seconds.
+ *
+ * isConnected() reports whether a peer is connected. To be told when the
+ * peer disconnects, register a function with onClientDisconnected().
+ *
+ * @keywords WiFi, socket, IP address, hostname, reconnect
+ */
 class EspTcpTransport : public AbstractTransport, public IConnectable {
 public:
+  /// Called when the peer disconnects. `context` is the pointer passed to
+  /// onClientDisconnected().
   using DisconnectCallback = void (*)(void *context);
 
 private:
@@ -59,6 +106,13 @@ private:
   }
 
 public:
+  /**
+   * @brief Creates a server that listens on the given port.
+   *
+   * Start WiFi before creating it. Starting the server reports no errors.
+   *
+   * @param port TCP port to listen on.
+   */
   explicit EspTcpTransport(uint16_t port) : role(TcpRole::SERVER) {
     server = new WiFiServer(port);
     server->begin();
@@ -66,6 +120,21 @@ public:
         "TCP transport: server started and listening for connections");
   }
 
+  /**
+   * @brief Creates a client and tries to connect straight away.
+   *
+   * Blocks while it connects, for up to about 3 seconds. If the attempt
+   * fails, the transport is still created with an error in the log;
+   * isConnected() returns false and accumulate() keeps retrying.
+   *
+   * @param host Host name or IP address of the server. Only the pointer is
+   *             kept, so the string must stay valid for as long as the
+   *             transport exists; a string literal is safest.
+   * @param port TCP port of the server.
+   * @param maxReconnectAttempts Reconnect attempts allowed before giving up.
+   * @param reconnectDelayMs Minimum time between reconnect attempts, in
+   *                         milliseconds.
+   */
   EspTcpTransport(const char *host, uint16_t port,
                    uint8_t maxReconnectAttempts = 5,
                    uint32_t reconnectDelayMs = 2000)
@@ -82,6 +151,9 @@ public:
     }
   }
 
+  /**
+   * @brief Closes the connection and, in server role, stops listening.
+   */
   ~EspTcpTransport() {
     if (client) {
       client.stop();
@@ -93,13 +165,34 @@ public:
     }
   }
 
+  /**
+   * @brief Sets the function called when the peer disconnects.
+   *
+   * It is called from accumulate(), so normally on the listen task (core 0),
+   * before any reconnect attempt.
+   *
+   * @param cb Function to call, or nullptr to clear it.
+   * @param context Pointer passed back to `cb` unchanged.
+   */
   void onClientDisconnected(DisconnectCallback cb, void *context = nullptr) {
     disconnectCb = cb;
     disconnectCbContext = context;
   }
 
+  /**
+   * @brief Returns whether a peer is currently connected.
+   *
+   * @return true if a peer is connected; false otherwise.
+   */
   bool isConnected() const override { return clientConnected; }
 
+  /**
+   * @brief Writes a frame to the connected peer.
+   *
+   * @param data The frame to send.
+   * @return true if every byte was written; false, with a message in the
+   *         log, if no peer is connected or the write fell short.
+   */
   bool send(const SerializedData &data) override {
     if (!clientConnected) {
       LOG(LogLevel::OP_WARNING,
@@ -117,6 +210,15 @@ public:
     return true;
   }
 
+  /**
+   * @brief Checks the connection and reads any received bytes into frames.
+   *
+   * OmniPlexus calls it regularly, from the listen task or from
+   * OpxDevice::update(). In server role it accepts a waiting peer; in client
+   * role, while disconnected, it makes a reconnect attempt once
+   * reconnectDelayMs has passed. It also detects a closed connection and
+   * calls the disconnect callback.
+   */
   void accumulate() override {
     if (role == TcpRole::SERVER && !clientConnected) {
       WiFiClient incoming = server->available();
@@ -171,11 +273,23 @@ public:
   }
 
 protected:
+  /**
+   * @brief Returns how many received bytes can be read with readByte().
+   *
+   * @return Number of bytes waiting on the connection; 0 if none.
+   */
   uint16_t bytesAvailable() override {
     const int available = client.available();
     return (available > 0) ? static_cast<uint16_t>(available) : 0;
   }
 
+  /**
+   * @brief Returns the next received byte.
+   *
+   * Only call this after bytesAvailable() has returned a non-zero count.
+   *
+   * @return The next received byte; 0 if none could be read.
+   */
   uint8_t readByte() override {
     const int byte = client.read();
     return (byte >= 0) ? static_cast<uint8_t>(byte) : 0;
