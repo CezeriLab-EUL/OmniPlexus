@@ -46,9 +46,7 @@ enum class TcpRole : uint8_t {
  * Server role: listens on a port on every interface and accepts one peer
  * at a time. While a peer is connected, a new one isn't accepted until the
  * current one disconnects. (PcTcpTransport does the opposite: a new peer
- * replaces the current one.) Bytes half-received from a peer that
- * disconnected aren't discarded, so the first frame from the next peer can
- * be lost to a checksum error.
+ * replaces the current one.)
  *
  * Client role: connects to a host name or IP address and port, as
  * PcTcpTransport does. If the first connection fails or the connection
@@ -57,6 +55,9 @@ enum class TcpRole : uint8_t {
  * until you create the transport again. After a drop it also makes one
  * extra attempt straight away. Each attempt blocks the listen task while
  * it connects, for up to about 3 seconds.
+ *
+ * In both roles, a frame half-received when the connection drops is
+ * discarded, so it can't spoil the first frame of the next connection.
  *
  * isConnected() reports whether a peer is connected. To be told when the
  * peer disconnects, register a function with onClientDisconnected().
@@ -87,6 +88,11 @@ private:
   void *disconnectCbContext = nullptr;
 
   void handleDisconnect() {
+    // Drop any half-received frame before a new connection can deliver
+    // bytes. Every new connection (server accept, client reconnect) needs
+    // clientConnected to be false, and only this function clears it, so
+    // each one happens after this call.
+    discardPartialFrame();
     clientConnected = false;
     LOG(LogLevel::OP_WARNING, "TCP transport: Client disconnected");
     if (disconnectCb) {
