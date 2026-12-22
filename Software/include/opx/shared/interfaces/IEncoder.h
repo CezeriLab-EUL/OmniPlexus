@@ -61,21 +61,22 @@ public:
   virtual bool deserializeCommand(const RawData &rawData, Command &cmdOut) = 0;
 
   /**
-   * @brief Checks a received command frame and copies out its encoded
-   *        parameters without decoding them.
+   * @brief Checks a received command frame and copies out its packed command
+   *        without decoding it.
    *
    * Used to queue a command cheaply and decode it later. Unlike
    * deserializeCommand(), the parameters are left in their encoded form.
    *
    * @param frame One complete received frame.
-   * @param payloadOut Receives the encoded parameters.
+   * @param payloadOut Receives the packed command: the commandType followed
+   *        by the encoded parameters, the input CommandPacker::unpack() reads.
    * @param outCapacity Size of `payloadOut` in bytes. Implementations must
    *        never write more than this.
    * @param payloadSizeOut Receives the number of bytes written to
    *        `payloadOut`.
    * @param seqNum Receives the command's sequence number.
-   * @return true if `frame` is a valid command frame whose parameters fit in
-   *         `outCapacity` bytes; false otherwise, with nothing written to
+   * @return true if `frame` is a valid command frame whose packed command fits
+   *         in `outCapacity` bytes; false otherwise, with nothing written to
    *         `payloadOut`.
    */
   virtual bool extractCommandPayload(const RawData &frame, uint8_t *payloadOut,

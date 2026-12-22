@@ -101,7 +101,7 @@ private:
     result.valid = true;
 
     return result;
-  };
+  }
 
   // Compares the CRC byte at crcOffset with CRC8::compute() over the bytes
   // before it (header + payload). Callers must have checked the frame is at
@@ -183,7 +183,7 @@ public:
    * ValueSource holds, so give each parameter its exact manifest type.
    */
   SerializedData serializeCommand(const Command &cmd, uint8_t seqNum) override {
-    uint8_t payload[ProtocolConstants::MAX_FRAME_SIZE];
+    uint8_t payload[ProtocolConstants::MAX_PAYLOAD_SIZE];
     size_t offset = 0;
 
     payload[offset++] = seqNum;
@@ -243,29 +243,18 @@ public:
   }
 
   /**
-   * @copybrief IEncoder::extractCommandPayload
+   * @copydoc IEncoder::extractCommandPayload
    *
-   * With BinaryEncoder, `payloadOut` receives the whole packed command: the
-   * commandType (2 bytes, little-endian) followed by the parameters, which is
-   * everything in the payload after the sequence number. That is the input
-   * CommandPacker::unpack() expects. Only the header, the CRC and the size are
-   * checked here; the command type and parameters are checked when the bytes
-   * are unpacked.
-   *
-   * @param frame One complete received frame.
-   * @param payloadOut Receives the packed command.
-   * @param outCapacity Size of `payloadOut` in bytes; nothing is written past
-   *        it.
-   * @param payloadSizeOut Receives the number of bytes written to
-   *        `payloadOut`.
-   * @param seqNumOut Receives the command's sequence number.
-   * @return true if `frame` is a valid command frame whose packed command fits
-   *         in `outCapacity` and 255 bytes; false otherwise, with nothing
-   *         written to the outputs.
+   * With BinaryEncoder, the packed command is everything in the payload after
+   * the sequence number, and its commandType is little-endian. Only the
+   * header, the CRC and the size are checked here; the command type and
+   * parameters are checked when the bytes are unpacked. Also fails if the
+   * packed command is larger than 255 bytes. When it fails, none of the
+   * outputs are written.
    */
   bool extractCommandPayload(const RawData &frame, uint8_t *payloadOut,
                              size_t outCapacity, uint8_t &payloadSizeOut,
-                             uint8_t &seqNumOut) override {
+                             uint8_t &seqNum) override {
     auto frameInfo =
         validateFrameHeader(frame, ProtocolConstants::FrameType::COMMAND);
     if (!frameInfo.valid)
@@ -290,7 +279,7 @@ public:
       return false;
     }
 
-    seqNumOut = frame.data[frameInfo.payloadStart];
+    seqNum = frame.data[frameInfo.payloadStart];
     payloadSizeOut = static_cast<uint8_t>(packedSize);
     memcpy(payloadOut, &frame.data[frameInfo.payloadStart + 1], packedSize);
 
