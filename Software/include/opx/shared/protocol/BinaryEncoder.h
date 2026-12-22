@@ -209,8 +209,8 @@ public:
    * Checks the header, that the payload holds at least the sequence number,
    * and the CRC; then decodes with the generated CommandPacker::unpack(). That
    * rejects an unknown command type, a payload too short for the command's
-   * parameters, and a malformed string parameter, without logging. Bytes
-   * after the last parameter are ignored. The sequence number isn't returned,
+   * parameters, and a malformed string parameter. Bytes after the last
+   * parameter are ignored. The sequence number isn't returned,
    * since Command has no field for it.
    */
   bool deserializeCommand(const RawData &rawData, Command &cmdOut) override {
@@ -232,9 +232,14 @@ public:
       return false;
     }
 
-    return CommandPacker::unpack(&rawData.data[frameInfo.payloadStart + 1],
-                                 payloadSize - 1,
-                                 cmdOut); // the +1 and -1 is to skip seqNum
+    // the +1 and -1 is to skip seqNum
+    if (!CommandPacker::unpack(&rawData.data[frameInfo.payloadStart + 1],
+                               payloadSize - 1, cmdOut)) {
+      LOG(LogLevel::OP_ERROR, "Failed to unpack command");
+      return false;
+    }
+
+    return true;
   }
 
   /**
