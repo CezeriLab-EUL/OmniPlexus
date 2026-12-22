@@ -17,6 +17,7 @@
 
 #if OPX_TARGET_ESP32
 #include "opx/shared/interfaces/IConnectable.h"
+#include "opx/shared/mutex/FreeRtosMutex.h"
 #include "opx/shared/transport/AbstractTransport.h"
 #include "opx/shared/utils/Logger.h"
 #include <Arduino.h>
@@ -62,6 +63,10 @@ enum class TcpRole : uint8_t {
  * isConnected() reports whether a peer is connected. To be told when the
  * peer disconnects, register a function with onClientDisconnected().
  *
+ * send() and isConnected() can be called from `loop()` while the listen
+ * task runs accumulate(): the connection is guarded by the transport's own
+ * lock.
+ *
  * @keywords WiFi, socket, IP address, hostname, reconnect
  */
 class EspTcpTransport : public AbstractTransport, public IConnectable {
@@ -87,22 +92,72 @@ private:
   DisconnectCallback disconnectCb = nullptr;
   void *disconnectCbContext = nullptr;
 
+  // Guards `client` and `clientConnected`: accumulate() changes them on the
+  // listen task while send() uses them from loop(). Rules, so it can't
+  // deadlock:
+  // - never held while connecting (connect a local WiFiClient, then lock
+  //   only to swap it in) or while calling the disconnect callback, since
+  //   FreeRtosMutex isn't recursive and the callback may send;
+  // - always taken last: the listen and send locks may already be held,
+  //   but nothing else is locked or logged while it is held, so the order
+  //   stays listen -> send -> transport.
+  mutable FreeRtosMutex connectionMutex;
+
+  // Bytes read from `client` under connectionMutex by accumulate(), then
+  // framed by AbstractTransport without the lock. Listen task only.
+  uint8_t stagingBuffer[ProtocolConstants::MAX_FRAME_SIZE];
+  uint16_t stagingHead = 0;
+  uint16_t stagingTail = 0;
+
+  // Holds connectionMutex for the guard's lifetime.
+  /// @cond
+  struct Guard {
+    FreeRtosMutex &mutex;
+    explicit Guard(FreeRtosMutex &m) : mutex(m) { mutex.lock(); }
+    ~Guard() { mutex.unlock(); }
+    Guard(const Guard &) = delete;
+    Guard &operator=(const Guard &) = delete;
+  };
+  /// @endcond
+
+  // Closes the old connection, connects a new WiFiClient without holding the
+  // lock (it can block for seconds), then swaps it in under the lock.
+  bool connectClient() {
+    {
+      Guard guard(connectionMutex);
+      client = WiFiClient(); // reset the client object
+    }
+    WiFiClient fresh;
+    if (!fresh.connect(targetHost, targetPort)) {
+      return false;
+    }
+    Guard guard(connectionMutex);
+    client = fresh;
+    clientConnected = true;
+    return true;
+  }
+
   void handleDisconnect() {
-    // Drop any half-received frame before a new connection can deliver
-    // bytes. Every new connection (server accept, client reconnect) needs
-    // clientConnected to be false, and only this function clears it, so
-    // each one happens after this call.
-    discardPartialFrame();
-    clientConnected = false;
+    {
+      Guard guard(connectionMutex);
+      // Drop any half-received frame before a new connection can deliver
+      // bytes. Every new connection (server accept, client reconnect) needs
+      // clientConnected to be false, and only this function clears it, so
+      // each one happens after this call.
+      discardPartialFrame();
+      // Bytes still staged came from the old connection too.
+      stagingHead = 0;
+      stagingTail = 0;
+      clientConnected = false;
+    }
     LOG(LogLevel::OP_WARNING, "TCP transport: Client disconnected");
+    // Called without the lock: the callback may send.
     if (disconnectCb) {
       disconnectCb(disconnectCbContext);
     }
     if (role == TcpRole::CLIENT) {
       LOG(LogLevel::OP_INFO, "TCP transport: attempting reconnect...");
-      client = WiFiClient(); // reset the client object
-      if (client.connect(targetHost, targetPort)) {
-        clientConnected = true;
+      if (connectClient()) {
         LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
       } else {
         LOG(LogLevel::OP_WARNING,
@@ -190,7 +245,10 @@ public:
    *
    * @return true if a peer is connected; false otherwise.
    */
-  bool isConnected() const override { return clientConnected; }
+  bool isConnected() const override {
+    Guard guard(connectionMutex);
+    return clientConnected;
+  }
 
   /**
    * @brief Writes a frame to the connected peer.
@@ -200,13 +258,21 @@ public:
    *         log, if no peer is connected or the write fell short.
    */
   bool send(const SerializedData &data) override {
-    if (!clientConnected) {
+    bool connected = false;
+    size_t bytesWritten = 0;
+    {
+      Guard guard(connectionMutex);
+      connected = clientConnected;
+      if (connected) {
+        bytesWritten = client.write(data.data, data.size);
+      }
+    }
+
+    if (!connected) {
       LOG(LogLevel::OP_WARNING,
           "TCP transport: no client connected, cannot send data");
       return false;
     }
-
-    const size_t bytesWritten = client.write(data.data, data.size);
 
     if (bytesWritten != data.size) {
       LOG(LogLevel::OP_ERROR, "TCP transport: failed to send all data");
@@ -226,17 +292,20 @@ public:
    * calls the disconnect callback.
    */
   void accumulate() override {
-    if (role == TcpRole::SERVER && !clientConnected) {
+    if (role == TcpRole::SERVER && !isConnected()) {
       WiFiClient incoming = server->available();
       if (incoming) {
-        client = incoming;
-        clientConnected = true;
+        {
+          Guard guard(connectionMutex);
+          client = incoming;
+          clientConnected = true;
+        }
         LOG(LogLevel::OP_INFO, "TCP transport: client connected");
       }
       return;
     }
 
-    if (role == TcpRole::CLIENT && !clientConnected) {
+    if (role == TcpRole::CLIENT && !isConnected()) {
       if (giveUp)
         return;
 
@@ -257,9 +326,7 @@ public:
         return;
       }
 
-      client = WiFiClient();
-      if (client.connect(targetHost, targetPort)) {
-        clientConnected = true;
+      if (connectClient()) {
         reconnectAttempts = 0; // reset on successful reconnect
         giveUp = false;
         LOG(LogLevel::OP_INFO, "TCP transport: reconnected successfully");
@@ -270,7 +337,31 @@ public:
       return;
     }
 
-    if (!client.connected()) {
+    // Read what has arrived into the staging buffer under the lock; the
+    // bytes are then framed without it.
+    bool disconnected = false;
+    {
+      Guard guard(connectionMutex);
+      if (!client.connected()) {
+        disconnected = true;
+      } else if (stagingHead >= stagingTail) {
+        stagingHead = 0;
+        stagingTail = 0;
+        const int available = client.available();
+        if (available > 0) {
+          const size_t toRead =
+              (static_cast<size_t>(available) < sizeof(stagingBuffer))
+                  ? static_cast<size_t>(available)
+                  : sizeof(stagingBuffer);
+          const int bytesRead = client.read(stagingBuffer, toRead);
+          if (bytesRead > 0) {
+            stagingTail = static_cast<uint16_t>(bytesRead);
+          }
+        }
+      }
+    }
+
+    if (disconnected) {
       handleDisconnect();
       return;
     }
@@ -282,24 +373,24 @@ protected:
   /**
    * @brief Returns how many received bytes can be read with readByte().
    *
-   * @return Number of bytes waiting on the connection; 0 if none.
+   * @return Number of bytes available; 0 if none.
+   *
+   * @internal
+   * Returns the bytes left in the staging buffer that accumulate() filled.
    */
-  uint16_t bytesAvailable() override {
-    const int available = client.available();
-    return (available > 0) ? static_cast<uint16_t>(available) : 0;
-  }
+  uint16_t bytesAvailable() override { return stagingTail - stagingHead; }
 
   /**
    * @brief Returns the next received byte.
    *
    * Only call this after bytesAvailable() has returned a non-zero count.
    *
-   * @return The next received byte; 0 if none could be read.
+   * @return The next received byte.
+   *
+   * @internal
+   * Reads from the staging buffer that accumulate() filled.
    */
-  uint8_t readByte() override {
-    const int byte = client.read();
-    return (byte >= 0) ? static_cast<uint8_t>(byte) : 0;
-  }
+  uint8_t readByte() override { return stagingBuffer[stagingHead++]; }
 };
 
 #endif
