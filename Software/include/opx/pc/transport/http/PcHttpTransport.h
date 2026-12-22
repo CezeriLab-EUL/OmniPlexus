@@ -17,9 +17,9 @@
  *        over HTTP, as either the server or the client.
  *
  * Each frame travels as the body of an HTTP POST request to the endpoint
- * /opx, one frame per request. A body can be at most
- * ProtocolConstants::MAX_FRAME_SIZE bytes. Plain HTTP only; there is no
- * HTTPS.
+ * ProtocolConstants::HTTP_ENDPOINT ("/opx"), one frame per request. A body can
+ * be at most ProtocolConstants::MAX_FRAME_SIZE bytes. Plain HTTP only; there is
+ * no HTTPS.
  *
  * Server role: runs a web server on a background thread, listening on the
  * given port on every IPv4 interface. Each POST body is stored as one

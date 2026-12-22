@@ -48,7 +48,6 @@ struct PcHttpTransport::Impl {
 
   // CLIENT-only members
   std::unique_ptr<httplib::Client> cli;
-  std::string targetPath = "/opx"; // POST endpoint
 
   explicit Impl(HttpRole role) : role(role) {}
 
@@ -56,8 +55,9 @@ struct PcHttpTransport::Impl {
   // server is listening. Both lambdas capture this Impl, not the outer
   // PcHttpTransport. Throws std::runtime_error if the port can't be bound.
   void startServer() {
-    svr.Post(targetPath.c_str(), [this](const httplib::Request &req,
-                                        httplib::Response &res) {
+    svr.Post(ProtocolConstants::HTTP_ENDPOINT, [this](
+                                                   const httplib::Request &req,
+                                                   httplib::Response &res) {
       if (req.body.empty()) {
         res.status = 400;
         return;
@@ -141,7 +141,7 @@ bool PcHttpTransport::send(const SerializedData &data) {
       return false;
     }
 
-    auto res = impl->cli->Post(impl->targetPath.c_str(),
+    auto res = impl->cli->Post(ProtocolConstants::HTTP_ENDPOINT,
                                reinterpret_cast<const char *>(data.data),
                                data.size, "application/octet-stream");
     if (!res) {

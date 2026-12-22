@@ -4,8 +4,7 @@
 
 /**
  * @file
- * @brief Declares EspHttpTransport, the ESP32 HTTP transport, and the path
- *        it sends frames to.
+ * @brief Declares EspHttpTransport, the ESP32 HTTP transport.
  */
 
 #pragma once
@@ -23,16 +22,6 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
-/**
- * @brief The path EspHttpTransport serves (server role) and POSTs frames to
- *        (client role).
- *
- * @warning Its value is "/opx]", with a trailing ']', so it doesn't match the
- *          "/opx" path of PcHttpTransport: a PC and an ESP32 can't exchange
- *          frames over HTTP until the two agree.
- */
-static constexpr const char *HTTP_ENDPOINT = "/opx]";
-
 // httpServerTask() is declared here but never defined or used.
 /// @cond
 class EspHttpTransport;
@@ -48,8 +37,9 @@ static void httpServerTask(void *param);
  * or OpxDevice::beginHttpClient() creates and registers it.
  *
  * Each frame travels as the body of an HTTP POST request to the path
- * HTTP_ENDPOINT, one frame per request, over plain HTTP. A body can be at
- * most ProtocolConstants::MAX_FRAME_SIZE bytes.
+ * ProtocolConstants::HTTP_ENDPOINT, the same as PcHttpTransport, one frame
+ * per request, over plain HTTP. A body can be at most
+ * ProtocolConstants::MAX_FRAME_SIZE bytes.
  *
  * Server role: runs a WebServer on the given port. Requests are only
  * handled inside accumulate(), which handles them for 20 milliseconds on
@@ -128,7 +118,8 @@ public:
     server = new WebServer(listenPort);
 
     server->on(
-        HTTP_ENDPOINT, HTTP_POST, [this]() { handlePostRequest(); },
+        ProtocolConstants::HTTP_ENDPOINT, HTTP_POST,
+        [this]() { handlePostRequest(); },
         [this]() {
           // called as raw bytes arrive
           HTTPRaw &raw = server->raw();
@@ -212,7 +203,7 @@ public:
 
       // Build the full URL: http://host:port/opx
       String url = String("http://") + targetHost + ":" + String(targetPort) +
-                   HTTP_ENDPOINT;
+                   ProtocolConstants::HTTP_ENDPOINT;
 
       http.begin(url);
       http.addHeader("Content-Type", "application/octet-stream");

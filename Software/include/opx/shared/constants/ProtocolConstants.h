@@ -31,6 +31,9 @@ constexpr uint8_t NOP_BYTE = 0x00;
 constexpr uint16_t PROTOCOL_OVERHEAD = 2;
 /// Largest complete frame, in bytes.
 constexpr uint16_t MAX_FRAME_SIZE = MAX_PAYLOAD_SIZE + PROTOCOL_OVERHEAD;
+/// Path the HTTP transports POST frames to and serve them on, on the PC and
+/// the ESP32.
+constexpr const char *HTTP_ENDPOINT = "/opx";
 
 /// Sequence number of a command that expects no acknowledgement.
 constexpr uint8_t SEQ_NUM_FIRE_AND_FORGET = 0x00;
