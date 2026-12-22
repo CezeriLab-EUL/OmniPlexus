@@ -379,9 +379,10 @@ public:
    * @copydoc IEncoder::deserializeTelemetry
    *
    * Rejects a payload shorter than 3 bytes (sourceID and typeAndSize), a CRC
-   * mismatch, value bytes that don't fit in the payload, and a value that
-   * fails ValueSource::isValidWireValue(). Bytes after the value are ignored.
-   * When it returns false, `telemetryOut` may have been partly overwritten.
+   * mismatch, a payload whose length isn't exactly 3 bytes plus the value's
+   * size (bytes missing or left over), and a value that fails
+   * ValueSource::isValidWireValue(). When it returns false, `telemetryOut` is
+   * left unchanged.
    */
   bool deserializeTelemetry(const RawData &rawData,
                             Telemetry &telemetryOut) override {
@@ -405,11 +406,12 @@ public:
 
     const uint8_t *p = &rawData.data[frameInfo.payloadStart];
 
-    telemetryOut.sourceID = readUint16LE(p);
-    telemetryOut.setTypeAndSizeRaw(p[2]);
-
-    const size_t dataSize = telemetryOut.getDataSize();
-    if (dataSize + 3 > payloadSize) {
+    // Size the value from its typeAndSize byte without touching telemetryOut,
+    // so a rejected frame leaves it unchanged.
+    ValueSource received;
+    received.setTypeAndSizeRaw(p[2]);
+    const size_t dataSize = received.getDataSize();
+    if (dataSize + 3 != payloadSize) {
       LOG(LogLevel::OP_ERROR, "Invalid telemetry data size");
       return false;
     }
@@ -419,6 +421,8 @@ public:
       return false;
     }
 
+    telemetryOut.sourceID = readUint16LE(p);
+    telemetryOut.setTypeAndSizeRaw(p[2]);
     memcpy(telemetryOut.getDataMutable(), &p[3], dataSize);
 
     return true;
@@ -456,9 +460,10 @@ public:
    * @copydoc IEncoder::deserializeSetting
    *
    * Rejects a payload shorter than 3 bytes (settingsID and typeAndSize), a
-   * CRC mismatch, value bytes that don't fit in the payload, and a value that
-   * fails ValueSource::isValidWireValue(). Bytes after the value are ignored.
-   * When it returns false, `settingOut` may have been partly overwritten.
+   * CRC mismatch, a payload whose length isn't exactly 3 bytes plus the
+   * value's size (bytes missing or left over), and a value that fails
+   * ValueSource::isValidWireValue(). When it returns false, `settingOut` is
+   * left unchanged.
    */
   bool deserializeSetting(const RawData &rawData,
                           SettingsData &settingOut) override {
@@ -483,11 +488,12 @@ public:
 
     const uint8_t *p = &rawData.data[frameInfo.payloadStart];
 
-    settingOut.settingsID = readUint16LE(p);
-    settingOut.setTypeAndSizeRaw(p[2]);
-
-    const size_t dataSize = settingOut.getDataSize();
-    if (dataSize + 3 > payloadSize) {
+    // Size the value from its typeAndSize byte without touching settingOut,
+    // so a rejected frame leaves it unchanged.
+    ValueSource received;
+    received.setTypeAndSizeRaw(p[2]);
+    const size_t dataSize = received.getDataSize();
+    if (dataSize + 3 != payloadSize) {
       LOG(LogLevel::OP_ERROR, "Invalid setting data size");
       return false;
     }
@@ -497,6 +503,8 @@ public:
       return false;
     }
 
+    settingOut.settingsID = readUint16LE(p);
+    settingOut.setTypeAndSizeRaw(p[2]);
     memcpy(settingOut.getDataMutable(), &p[3], dataSize);
 
     return true;
