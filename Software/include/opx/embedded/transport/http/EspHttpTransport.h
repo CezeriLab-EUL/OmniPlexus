@@ -22,12 +22,6 @@
 #include <WebServer.h>
 #include <WiFi.h>
 
-// httpServerTask() is declared here but never defined or used.
-/// @cond
-class EspHttpTransport;
-static void httpServerTask(void *param);
-/// @endcond
-
 /**
  * @brief Exchanges frames between this ESP32 and one device or program over
  *        HTTP, as either the server or the client.
@@ -171,7 +165,7 @@ public:
    * @brief Stops the server (server role) and frees the transport's
    *        resources.
    */
-  ~EspHttpTransport() {
+  ~EspHttpTransport() override {
     if (role == HttpRole::SERVER) {
       if (server) {
         server->stop();
@@ -185,6 +179,11 @@ public:
       slot.mutex = nullptr;
     }
   }
+
+  EspHttpTransport(const EspHttpTransport &) = delete;
+  EspHttpTransport &operator=(const EspHttpTransport &) = delete;
+  EspHttpTransport(EspHttpTransport &&) = delete;
+  EspHttpTransport &operator=(EspHttpTransport &&) = delete;
 
   /**
    * @brief POSTs a frame to the server (client role only).

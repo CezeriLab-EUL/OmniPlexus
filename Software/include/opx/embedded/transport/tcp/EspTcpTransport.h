@@ -215,7 +215,7 @@ public:
   /**
    * @brief Closes the connection and, in server role, stops listening.
    */
-  ~EspTcpTransport() {
+  ~EspTcpTransport() override {
     if (client) {
       client.stop();
     }
@@ -225,6 +225,11 @@ public:
       server = nullptr;
     }
   }
+
+  EspTcpTransport(const EspTcpTransport &) = delete;
+  EspTcpTransport &operator=(const EspTcpTransport &) = delete;
+  EspTcpTransport(EspTcpTransport &&) = delete;
+  EspTcpTransport &operator=(EspTcpTransport &&) = delete;
 
   /**
    * @brief Sets the function called when the peer disconnects.
