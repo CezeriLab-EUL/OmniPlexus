@@ -12,12 +12,65 @@
 #include "opx/shared/utils/CRC8.h"
 #include "opx/shared/utils/Logger.h"
 
+/**
+ * @brief Encodes commands, responses, telemetry and settings in OmniPlexus's
+ *        compact binary frame format, and decodes them.
+ *
+ * This is the encoder OmniPlexus uses on both sides (OpxSession on a PC,
+ * OpxDevice on a microcontroller). You only need your own instance to build
+ * or check frames outside them, or to implement the format elsewhere. It
+ * needs no heap memory and keeps no state between calls, so one instance can
+ * encode and decode at the same time.
+ *
+ * Each frame (one packet on the wire) is `[header][payload][CRC]`:
+ * - **header** (1 byte): `(frameType << 5) | 0x02`. The top 3 bits are the
+ *   ProtocolConstants::FrameType; the low 5 bits, always `0x02`
+ *   (ProtocolConstants::STX_PATTERN), mark the start of a frame.
+ * - **payload**: depends on the frame type, see below. At most 64 bytes
+ *   (ProtocolConstants::MAX_PAYLOAD_SIZE), so a frame is at most 66 bytes.
+ * - **CRC** (1 byte): CRC8::compute() over the header and the payload, that
+ *   is every byte except the CRC itself.
+ *
+ * There is no length byte. A receiver works out where a frame ends from its
+ * type and, for a command, from its command type (see AbstractTransport).
+ *
+ * | Frame type     | Header | Payload                                         |
+ * |----------------|--------|-------------------------------------------------|
+ * | COMMAND (0)    | `0x02` | seqNum (1), commandType (2), parameters         |
+ * | RESPONSE (1)   | `0x22` | seqNum (1), commandType (2), status (1)         |
+ * | TELEMETRY (2)  | `0x42` | sourceID (2), typeAndSize (1), value bytes      |
+ * | SETTING (3)    | `0x62` | settingsID (2), typeAndSize (1), value bytes    |
+ *
+ * - commandType, sourceID and settingsID are little-endian.
+ * - Command parameters follow in manifest order. A numeric parameter is just
+ *   its bytes, with no typeAndSize byte; the receiver knows its type from the
+ *   command type. A string parameter is its typeAndSize byte, its
+ *   characters, and a terminating null.
+ * - The value bytes of telemetry and settings are ValueSource::getDataSize()
+ *   bytes: a number's bytes, or a string's characters and its null.
+ * - Numbers inside parameters and values are copied in the processor's own
+ *   byte order, which is little-endian on every supported platform (x86 and
+ *   ARM PCs, ESP32, STM32, AVR).
+ *
+ * For example, telemetry source 0x0010 reporting the `uint8_t` value 42 is
+ * the 6-byte frame `42 10 00 10 2A EA`: header, sourceID, typeAndSize (UINT8,
+ * size field 0), the value, then the CRC.
+ *
+ * Every rejected frame or value is logged as an error, except where a
+ * function's description says otherwise.
+ *
+ * @keywords byte layout, packet, little-endian, CRC-8, start of frame
+ */
 class BinaryEncoder : public IEncoder {
 private:
+  // Result of validateFrameHeader(): whether the header is valid and of the
+  // expected type, and where the payload starts.
+  /// @cond
   struct FrameParseResult {
     bool valid;
     size_t payloadStart;
   };
+  /// @endcond
 
   FrameParseResult
   validateFrameHeader(const RawData &rawData,
@@ -50,6 +103,9 @@ private:
     return result;
   };
 
+  // Compares the CRC byte at crcOffset with CRC8::compute() over the bytes
+  // before it (header + payload). Callers must have checked the frame is at
+  // least crcOffset + 1 bytes long.
   bool verifyCRC(const RawData &rawData, size_t crcOffset) const {
     const uint8_t receivedCrc = rawData.data[crcOffset];
 
@@ -87,6 +143,8 @@ private:
            (static_cast<uint32_t>(src[3]) << 24);
   }
 
+  // Writes header + payload + CRC into out and sets out.size. Fails, leaving
+  // out untouched, if the frame would exceed MAX_FRAME_SIZE.
   bool buildFrame(const ProtocolConstants::FrameType type, const void *payload,
                   const size_t payloadSize, SerializedData &out) {
     if (payloadSize + ProtocolConstants::PROTOCOL_OVERHEAD >
@@ -112,6 +170,18 @@ private:
   }
 
 public:
+  /**
+   * @copydoc IEncoder::serializeCommand
+   *
+   * The payload is `seqNum`, then the commandType (little-endian) and the
+   * parameters as the generated CommandPacker::pack() writes them (see the
+   * class description). Fails if the command type is neither generated from
+   * your manifest nor a built-in command.
+   *
+   * The parameters aren't checked against the manifest: a numeric parameter
+   * is sent as the manifest type's number of bytes, whatever type the
+   * ValueSource holds, so give each parameter its exact manifest type.
+   */
   SerializedData serializeCommand(const Command &cmd, uint8_t seqNum) override {
     uint8_t payload[ProtocolConstants::MAX_FRAME_SIZE];
     size_t offset = 0;
@@ -133,6 +203,16 @@ public:
     return SerializedData{};
   }
 
+  /**
+   * @copydoc IEncoder::deserializeCommand
+   *
+   * Checks the header, that the payload holds at least the sequence number,
+   * and the CRC; then decodes with the generated CommandPacker::unpack(). That
+   * rejects an unknown command type, a payload too short for the command's
+   * parameters, and a malformed string parameter, without logging. Bytes
+   * after the last parameter are ignored. The sequence number isn't returned,
+   * since Command has no field for it.
+   */
   bool deserializeCommand(const RawData &rawData, Command &cmdOut) override {
     auto frameInfo =
         validateFrameHeader(rawData, ProtocolConstants::FrameType::COMMAND);
@@ -157,6 +237,27 @@ public:
                                  cmdOut); // the +1 and -1 is to skip seqNum
   }
 
+  /**
+   * @copybrief IEncoder::extractCommandPayload
+   *
+   * With BinaryEncoder, `payloadOut` receives the whole packed command: the
+   * commandType (2 bytes, little-endian) followed by the parameters, which is
+   * everything in the payload after the sequence number. That is the input
+   * CommandPacker::unpack() expects. Only the header, the CRC and the size are
+   * checked here; the command type and parameters are checked when the bytes
+   * are unpacked.
+   *
+   * @param frame One complete received frame.
+   * @param payloadOut Receives the packed command.
+   * @param outCapacity Size of `payloadOut` in bytes; nothing is written past
+   *        it.
+   * @param payloadSizeOut Receives the number of bytes written to
+   *        `payloadOut`.
+   * @param seqNumOut Receives the command's sequence number.
+   * @return true if `frame` is a valid command frame whose packed command fits
+   *         in `outCapacity` and 255 bytes; false otherwise, with nothing
+   *         written to the outputs.
+   */
   bool extractCommandPayload(const RawData &frame, uint8_t *payloadOut,
                              size_t outCapacity, uint8_t &payloadSizeOut,
                              uint8_t &seqNumOut) override {
@@ -191,6 +292,12 @@ public:
     return true;
   }
 
+  /**
+   * @copydoc IEncoder::serializeResponse
+   *
+   * The payload is 4 bytes: `seqNum`, the commandType (little-endian) and the
+   * status, so the frame is always 6 bytes. It never fails.
+   */
   SerializedData serializeResponse(const CommandResponse &response) override {
     uint8_t payload[sizeof(CommandResponse)];
     payload[0] = response.seqNum;
@@ -205,6 +312,13 @@ public:
     return SerializedData{};
   }
 
+  /**
+   * @copydoc IEncoder::deserializeResponse
+   *
+   * The payload must be exactly 4 bytes (a 6-byte frame), and the CRC must
+   * match. The status byte is passed on as received; it isn't checked against
+   * the ProtocolConstants::ResponseStatus values.
+   */
   bool deserializeResponse(const RawData &rawData,
                            CommandResponse &responseOut) override {
     auto frameInfo =
@@ -233,6 +347,13 @@ public:
     return true;
   }
 
+  /**
+   * @copydoc IEncoder::serializeTelemetry
+   *
+   * The payload is the sourceID (little-endian), the value's typeAndSize byte
+   * and its ValueSource::getDataSize() bytes; a string includes its null.
+   * The value is sent as it is, without checks.
+   */
   SerializedData serializeTelemetry(const Telemetry &telemetry) override {
     uint8_t payload[ProtocolConstants::MAX_PAYLOAD_SIZE];
     size_t offset = 0;
@@ -254,6 +375,14 @@ public:
     return SerializedData{};
   }
 
+  /**
+   * @copydoc IEncoder::deserializeTelemetry
+   *
+   * Rejects a payload shorter than 3 bytes (sourceID and typeAndSize), a CRC
+   * mismatch, value bytes that don't fit in the payload, and a value that
+   * fails ValueSource::isValidWireValue(). Bytes after the value are ignored.
+   * When it returns false, `telemetryOut` may have been partly overwritten.
+   */
   bool deserializeTelemetry(const RawData &rawData,
                             Telemetry &telemetryOut) override {
     auto frameInfo =
@@ -295,6 +424,13 @@ public:
     return true;
   }
 
+  /**
+   * @copydoc IEncoder::serializeSetting
+   *
+   * The payload is the settingsID (little-endian), the value's typeAndSize
+   * byte and its ValueSource::getDataSize() bytes; a string includes its
+   * null. The value is sent as it is, without checks.
+   */
   SerializedData serializeSetting(const SettingsData &setting) override {
     uint8_t payload[ProtocolConstants::MAX_PAYLOAD_SIZE];
     size_t offset = 0;
@@ -316,6 +452,14 @@ public:
     return SerializedData{};
   }
 
+  /**
+   * @copydoc IEncoder::deserializeSetting
+   *
+   * Rejects a payload shorter than 3 bytes (settingsID and typeAndSize), a
+   * CRC mismatch, value bytes that don't fit in the payload, and a value that
+   * fails ValueSource::isValidWireValue(). Bytes after the value are ignored.
+   * When it returns false, `settingOut` may have been partly overwritten.
+   */
   bool deserializeSetting(const RawData &rawData,
                           SettingsData &settingOut) override {
     auto frameInfo =
@@ -358,6 +502,13 @@ public:
     return true;
   }
 
+  /**
+   * @copydoc IEncoder::computeIntegrityCode
+   *
+   * Returns CRC8::compute() of the bytes. To check a received frame yourself,
+   * compute it over every byte except the last and compare the result with
+   * the last byte.
+   */
   uint8_t computeIntegrityCode(const RawData &rawData) override {
     return CRC8::compute(rawData);
   }
