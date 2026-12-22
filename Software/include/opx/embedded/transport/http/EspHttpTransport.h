@@ -47,15 +47,14 @@ static void httpServerTask(void *param);
  * FreeRTOS task on core 0, which calls it, so most of that task's time is
  * spent here, and the other transports it polls are polled less often. A
  * POST is answered with status code 200 when its body is stored as a frame.
- * It is answered with 400 if it has no Content-Length header, is empty, or
- * is larger than MAX_FRAME_SIZE. In this role the transport only receives:
- * send() always returns false.
+ * Otherwise nothing is stored, and it is answered with 400 if the body is
+ * empty, there is no valid Content-Length header, or the body doesn't match
+ * it; with 413 if the body is larger than MAX_FRAME_SIZE; or with 503 if the
+ * previous frame hasn't been released yet, so the sender can retry later.
+ * In this role the transport only receives: send() always returns false.
  *
- * Differences from PcHttpTransport's server: there is no 413 or 503 status.
- * A POST that arrives while an earlier frame is still waiting replaces it,
- * and both get 200. OmniPlexus reads each frame right after accumulate(), so
- * this only happens when two POSTs arrive within the same 20 milliseconds;
- * the earlier frame is then lost.
+ * This matches PcHttpTransport's server, except that a Content-Length header
+ * is required, so a chunked request is refused with 400.
  *
  * Client role: send() POSTs the frame to the server and waits for the
  * answer. A non-empty answer body is stored as a received frame, so the
@@ -96,6 +95,14 @@ class EspHttpTransport : public ITransport {
   HttpRole role;
   FrameSlot slot;
 
+  // Server role: the body of the POST being received. The upload handler
+  // only writes here; handlePostRequest() checks the request and only then
+  // copies the body into the slot. Both run inside server->handleClient(),
+  // on the task calling accumulate(), so these need no lock.
+  uint8_t incoming[ProtocolConstants::MAX_FRAME_SIZE];
+  size_t incomingSize = 0; // bytes received, including any that didn't fit
+  bool incomingOverflowed = false; // the body didn't fit in `incoming`
+
   WebServer *server = nullptr;
   uint16_t listenPort = 0;
 
@@ -121,24 +128,21 @@ public:
         ProtocolConstants::HTTP_ENDPOINT, HTTP_POST,
         [this]() { handlePostRequest(); },
         [this]() {
-          // called as raw bytes arrive
+          // Called as the body arrives. Only collects it into `incoming`;
+          // the slot isn't touched until handlePostRequest() accepts it.
           HTTPRaw &raw = server->raw();
-          if (raw.status == RAW_START) {
-            FrameSlot::Lock lock(slot.mutex);
-            if (lock.taken)
-              slot.size = 0;
+          if (raw.status == RAW_START || raw.status == RAW_ABORTED) {
+            incomingSize = 0;
+            incomingOverflowed = false;
           } else if (raw.status == RAW_WRITE) {
-            FrameSlot::Lock lock(slot.mutex);
-            if (lock.taken && (slot.size + raw.currentSize) <=
-                                  ProtocolConstants::MAX_FRAME_SIZE) {
-              memcpy(slot.buffer + slot.size, raw.buf, raw.currentSize);
-              slot.size += raw.currentSize;
+            if (!incomingOverflowed &&
+                raw.currentSize <=
+                    ProtocolConstants::MAX_FRAME_SIZE - incomingSize) {
+              memcpy(incoming + incomingSize, raw.buf, raw.currentSize);
+            } else {
+              incomingOverflowed = true;
             }
-          } else if (raw.status == RAW_END) {
-            FrameSlot::Lock lock(slot.mutex);
-            if (lock.taken && slot.size > 0) {
-              slot.ready = true;
-            }
+            incomingSize += raw.currentSize;
           }
         });
 
@@ -188,9 +192,10 @@ public:
    * Blocks until the server answers, using the ESP32 HTTPClient's timeouts:
    * on the 2.0 cores, up to 5 seconds to connect and 5 seconds for the
    * answer. A non-empty answer body is stored as a received frame. It is
-   * dropped, without a log message, if it is larger than
-   * ProtocolConstants::MAX_FRAME_SIZE or an earlier frame is still waiting
-   * to be released.
+   * dropped, with a warning in the log, if it is larger than
+   * ProtocolConstants::MAX_FRAME_SIZE, its size isn't given in a
+   * Content-Length header, or an earlier frame is still waiting to be
+   * released.
    *
    * @param data The frame to send.
    * @return true if the server answered with status 200; false, with a
@@ -225,18 +230,33 @@ public:
 
       // If the server sent data back, store it as an incoming frame.
       const int payloadSize = http.getSize();
-      if (payloadSize > 0 && static_cast<size_t>(payloadSize) <=
-                                 ProtocolConstants::MAX_FRAME_SIZE) {
+      if (payloadSize < 0) {
+        LOG(LogLevel::OP_WARNING,
+            "HTTP CLIENT: answer body has no Content-Length, ignoring it");
+      } else if (static_cast<size_t>(payloadSize) >
+                 ProtocolConstants::MAX_FRAME_SIZE) {
+        LOG(LogLevel::OP_WARNING,
+            "HTTP CLIENT: answer body too large, ignoring it");
+      } else if (payloadSize > 0) {
         WiFiClient *stream = http.getStreamPtr();
         if (stream) {
-          FrameSlot::Lock lock(slot.mutex);
-          if (lock.taken && !slot.ready) {
-            const size_t bytesRead = stream->readBytes(
-                slot.buffer, static_cast<size_t>(payloadSize));
-            if (bytesRead > 0) {
-              slot.size = bytesRead;
-              slot.ready = true;
+          bool slotBusy = false;
+          {
+            FrameSlot::Lock lock(slot.mutex);
+            if (lock.taken && !slot.ready) {
+              const size_t bytesRead = stream->readBytes(
+                  slot.buffer, static_cast<size_t>(payloadSize));
+              if (bytesRead > 0) {
+                slot.size = bytesRead;
+                slot.ready = true;
+              }
+            } else {
+              slotBusy = true;
             }
+          }
+          if (slotBusy) {
+            LOG(LogLevel::OP_WARNING, "HTTP CLIENT: previous frame not "
+                                      "consumed, ignoring answer body");
           }
         }
       }
@@ -305,28 +325,77 @@ public:
   }
 
 private:
-  void handlePostRequest() {
-    String contentLengthStr = server->header("Content-Length");
-    if (contentLengthStr.length() != 0) {
-      int expectedSize = contentLengthStr.toInt();
-      if (slot.size == 0 || slot.size != expectedSize) {
-        LOG(LogLevel::OP_WARNING,
-            "HTTP SERVER: received POST with unexpected size");
-        server->sendHeader("Connection", "close");
-        server->sendHeader("Content-Length", "0");
-        server->send(400);
-        return;
-      }
-      server->sendHeader("Connection", "close");
-      server->sendHeader("Content-Length", "0");
-      server->send(200);
-    } else {
-      LOG(LogLevel::OP_WARNING,
-          "HTTP SERVER: received POST without Content-Length");
-      server->sendHeader("Connection", "close");
-      server->sendHeader("Content-Length", "0");
-      server->send(400);
+  // Parses a Content-Length header value. Returns false unless it is a
+  // positive decimal number that fits in a size_t.
+  static bool parseContentLength(const String &text, size_t &out) {
+    if (text.length() == 0) {
+      return false;
     }
+    size_t value = 0;
+    for (unsigned int i = 0; i < text.length(); i++) {
+      const char c = text[i];
+      if (c < '0' || c > '9') {
+        return false;
+      }
+      const size_t digit = static_cast<size_t>(c - '0');
+      if (value > (SIZE_MAX - digit) / 10) {
+        return false;
+      }
+      value = value * 10 + digit;
+    }
+    if (value == 0) {
+      return false;
+    }
+    out = value;
+    return true;
+  }
+
+  // Runs once the whole body has been collected into `incoming`. Checks it
+  // in the same order as PcHttpTransport and only then stores it as a frame.
+  void handlePostRequest() {
+    int status = 200;
+    size_t contentLength = 0;
+
+    if (incomingSize == 0) {
+      LOG(LogLevel::OP_WARNING, "HTTP SERVER: received POST with empty body");
+      status = 400;
+    } else if (!parseContentLength(server->header("Content-Length"),
+                                   contentLength)) {
+      LOG(LogLevel::OP_WARNING,
+          "HTTP SERVER: received POST without a valid Content-Length");
+      status = 400;
+    } else if (contentLength != incomingSize) {
+      LOG(LogLevel::OP_WARNING,
+          "HTTP SERVER: received POST with unexpected size");
+      status = 400;
+    } else if (incomingOverflowed) {
+      LOG(LogLevel::OP_WARNING,
+          "HTTP SERVER: incoming frame too large, dropping");
+      status = 413;
+    } else {
+      bool stored = false;
+      {
+        FrameSlot::Lock lock(slot.mutex);
+        if (lock.taken && !slot.ready) {
+          memcpy(slot.buffer, incoming, incomingSize);
+          slot.size = incomingSize;
+          slot.ready = true;
+          stored = true;
+        }
+      }
+      if (!stored) {
+        LOG(LogLevel::OP_WARNING,
+            "HTTP SERVER: previous frame not consumed, dropping new frame");
+        status = 503;
+      }
+    }
+
+    incomingSize = 0;
+    incomingOverflowed = false;
+
+    server->sendHeader("Connection", "close");
+    server->sendHeader("Content-Length", "0");
+    server->send(status);
   }
 };
 
