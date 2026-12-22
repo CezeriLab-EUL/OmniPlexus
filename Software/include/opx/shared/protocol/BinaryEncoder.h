@@ -176,16 +176,17 @@ public:
     if (!verifyCRC(frame, crcOffset))
       return false;
 
-    const size_t paramSize = payloadSize - 1; // -1 to skip seqNum
+    // The packed command (commandType + params) is everything after seqNum.
+    const size_t packedSize = payloadSize - 1;
     // payloadSizeOut is a uint8_t, so a size above 255 couldn't be reported.
-    if (paramSize > outCapacity || paramSize > 0xFF) {
+    if (packedSize > outCapacity || packedSize > 0xFF) {
       LOG(LogLevel::OP_ERROR, "Command payload too large for buffer");
       return false;
     }
 
     seqNumOut = frame.data[frameInfo.payloadStart];
-    payloadSizeOut = static_cast<uint8_t>(paramSize);
-    memcpy(payloadOut, &frame.data[frameInfo.payloadStart + 1], paramSize);
+    payloadSizeOut = static_cast<uint8_t>(packedSize);
+    memcpy(payloadOut, &frame.data[frameInfo.payloadStart + 1], packedSize);
 
     return true;
   }
