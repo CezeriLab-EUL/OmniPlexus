@@ -352,9 +352,18 @@ public:
    *
    * The payload is the sourceID (little-endian), the value's typeAndSize byte
    * and its ValueSource::getDataSize() bytes; a string includes its null.
-   * The value is sent as it is, without checks.
+   * Fails if the value doesn't pass ValueSource::isValidWireValue(). Values
+   * stored by assignment, initDefault() or clear() always pass; only a
+   * typeAndSize byte or data set by hand (setTypeAndSize(),
+   * setTypeAndSizeRaw(), getDataMutable()) can fail.
    */
   SerializedData serializeTelemetry(const Telemetry &telemetry) override {
+    if (!ValueSource::isValidWireValue(telemetry.getTypeAndSize(),
+                                       telemetry.getData())) {
+      LOG(LogLevel::OP_ERROR, "Invalid telemetry value, not encoding it");
+      return SerializedData{};
+    }
+
     uint8_t payload[ProtocolConstants::MAX_PAYLOAD_SIZE];
     size_t offset = 0;
 
@@ -433,9 +442,18 @@ public:
    *
    * The payload is the settingsID (little-endian), the value's typeAndSize
    * byte and its ValueSource::getDataSize() bytes; a string includes its
-   * null. The value is sent as it is, without checks.
+   * null. Fails if the value doesn't pass ValueSource::isValidWireValue().
+   * Values stored by assignment, initDefault() or clear() always pass; only a
+   * typeAndSize byte or data set by hand (setTypeAndSize(),
+   * setTypeAndSizeRaw(), getDataMutable()) can fail.
    */
   SerializedData serializeSetting(const SettingsData &setting) override {
+    if (!ValueSource::isValidWireValue(setting.getTypeAndSize(),
+                                       setting.getData())) {
+      LOG(LogLevel::OP_ERROR, "Invalid setting value, not encoding it");
+      return SerializedData{};
+    }
+
     uint8_t payload[ProtocolConstants::MAX_PAYLOAD_SIZE];
     size_t offset = 0;
 
