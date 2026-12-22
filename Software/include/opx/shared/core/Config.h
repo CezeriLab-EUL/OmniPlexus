@@ -1,3 +1,108 @@
+/**
+ * @file
+ * @brief Detects the target platform and sets OmniPlexus's build options and
+ *        fixed capacities.
+ *
+ * Every OmniPlexus header includes this file. Its macros don't appear in this
+ * reference, so they are all described here.
+ *
+ * @par Target detection
+ * These macros are set from the compiler's own defines; never define them
+ * yourself. Each one is either defined as 1 or not defined at all, so `#if`
+ * and `#ifdef` both work.
+ *
+ * - **ESP32 with Arduino** (`ARDUINO` and `ESP32`): `OPX_TARGET_ESP32`,
+ *   `OPX_HAS_FREERTOS`, `OPX_HAS_WIFI`, `OPX_HAS_HTTP`, `OPX_HAS_SERIAL`.
+ * - **AVR with Arduino** (`ARDUINO` and `__AVR__`): `OPX_TARGET_AVR`,
+ *   `OPX_HAS_SERIAL`, `OPX_CONSTRAINED`.
+ * - **CH32 with Arduino** (`ARDUINO` and `__riscv`): `OPX_TARGET_CH32`,
+ *   `OPX_HAS_SERIAL`, `OPX_CONSTRAINED`.
+ * - **STM32 with Arduino** (`ARDUINO` and `STM32`): `OPX_TARGET_STM32`,
+ *   `OPX_HAS_SERIAL`.
+ * - **Other Arduino boards** (`ARDUINO`): `OPX_TARGET_ARDUINO_GENERIC`,
+ *   `OPX_HAS_SERIAL`.
+ * - **STM32 without Arduino** (`STM32`): `OPX_TARGET_STM32`,
+ *   `OPX_HAS_SERIAL`, `OPX_TARGET_EMBEDDED`.
+ * - **PC** (none of the above): `OPX_TARGET_PC`, `OPX_HAS_WIFI`,
+ *   `OPX_HAS_HTTP`, `OPX_HAS_SERIAL`.
+ *
+ * - Every Arduino build also defines `OPX_FRAMEWORK_ARDUINO` and
+ *   `OPX_TARGET_EMBEDDED`.
+ * - `OPX_TARGET_EMBEDDED` marks a microcontroller build. The PC transports
+ *   and OpxSession are left out of it.
+ * - `OPX_CONSTRAINED` marks a target with little RAM. It gets the smaller
+ *   default capacities below, and logging is off by default.
+ * - `OPX_HAS_*` says what the platform offers: FreeRTOS, WiFi, HTTP, serial.
+ * - On STM32, `OPX_TARGET_STM32F4xx` or `OPX_TARGET_STM32F1xx` is also
+ *   defined when the core defines `STM32F4xx` or `STM32F1xx`.
+ *
+ * @par CDnC options
+ * `OPX_CDNC_MASTER` and `OPX_CDNC_SLAVE` make the device a CDnC bus master
+ * or slave, and add OpxDevice's CDnC functions. `OPX_HAS_CDNC` makes `Opx.h`
+ * include the CDnC headers. All three default to 0. Unlike the target macros,
+ * they are always defined, as 0 or 1, so test them with `#if`: `#ifdef` is
+ * always true. Set them as build flags, as described under "Changing a
+ * value".
+ *
+ * @par Capacities
+ * OmniPlexus allocates no memory while running, so these fixed sizes are set
+ * at build time. Each must be between 1 and 255.
+ *
+ * Defaults are given as constrained / other targets.
+ *
+ * - `MAX_TRANSPORTS` (2 / 4): transports one OpxDevice or OpxSession can
+ *   have open at once (TransportManager).
+ * - `MAX_FORWARDING_PAIRS` (2 / 4): transport pairs an OpxDevice forwards
+ *   frames between (OpxDevice::forwardBetween()).
+ * - `COMMAND_QUEUE_CAPACITY` (2 / 8): received commands waiting to be
+ *   handled (CommandQueue). When it's full, the oldest is dropped.
+ * - `PENDING_ACK_CAPACITY` (2 / 8): sent commands still waiting for their
+ *   acknowledgement (PendingAckQueue), and also received responses waiting
+ *   to be handled (ResponseQueue).
+ * - `MAX_TELEMETRY_SOURCES` (8 / 16): telemetry sources a TelemetryManager
+ *   tracks.
+ * - `MAX_SETTINGS` (8 / 16): settings a SettingsManager holds.
+ * - `MAX_DISCOVERED_DEVICES` (4 / 4): devices a DeviceRegistry tracks.
+ *
+ * When a limit is reached, adding one more fails and logs an error, except
+ * where the list says otherwise.
+ *
+ * @par Logging
+ * `LOGGING_ENABLED` is 0 on constrained targets and 1 otherwise; see
+ * Logger.h. `DEBUG_ENABLED` is set alongside it but not used.
+ *
+ * @par Changing a value
+ * Set every option above as a compiler flag, so that every file in the build
+ * sees the same value: your own files and OmniPlexus's own `.cpp` files. Many
+ * classes are sized by these values (OpxDevice, OpxSession,
+ * CommunicationManager, TransportManager and the managers above). Files that
+ * saw different values would disagree about those classes' layout. Nothing
+ * reports this at build time; the program misbehaves or crashes when it runs.
+ *
+ * - **PlatformIO:** add `build_flags = -DMAX_TRANSPORTS=6` to
+ *   `platformio.ini`. These flags also apply to libraries.
+ * - **Arduino CLI:** pass the flag as a build property:
+ *   @code{.sh}
+ *   arduino-cli compile \
+ *     --build-property "compiler.cpp.extra_flags=-DMAX_TRANSPORTS=6" ...
+ *   @endcode
+ * - **Arduino IDE:** add the line
+ *   `compiler.cpp.extra_flags=-DMAX_TRANSPORTS=6` to a `platform.local.txt`
+ *   file next to the board package's `platform.txt`. It then applies to every
+ *   sketch built with that board package.
+ * - **CMake (PC):** an installed OmniPlexus is built separately from your
+ *   app, so set the value in both builds. Configure OmniPlexus with
+ *   `-DCMAKE_CXX_FLAGS=-DMAX_TRANSPORTS=6`, and add
+ *   `target_compile_definitions(my_app PRIVATE MAX_TRANSPORTS=6)` to your
+ *   app. If your project builds OmniPlexus itself (for example with
+ *   `add_subdirectory`),
+ *   `target_compile_definitions(OmniPlexus PUBLIC MAX_TRANSPORTS=6)` covers
+ *   both.
+ *
+ * A `#define` in your sketch or source file before including OmniPlexus is
+ * not enough: it reaches only that file. In particular, the Arduino build
+ * compiles library files without the sketch's defines.
+ */
 #pragma once
 
 // Auto-detected from compiler defines. Do not set manually.
@@ -53,7 +158,8 @@
 #define OPX_HAS_SERIAL 1
 #endif
 
-// Define these before including this file (e.g. in your sketch or CMake flags).
+// Set these as compiler flags, not with a #define in a source file; see the
+// @file comment above.
 
 #ifndef OPX_HAS_CDNC
 #define OPX_HAS_CDNC 0
@@ -67,8 +173,8 @@
 #define OPX_CDNC_SLAVE 0
 #endif
 
-// Constrained targets get smaller defaults. Override before including this
-// file.
+// Constrained targets get smaller defaults. Override them with compiler
+// flags; see the @file comment above.
 
 #ifndef MAX_TELEMETRY_SOURCES
 #ifdef OPX_CONSTRAINED
