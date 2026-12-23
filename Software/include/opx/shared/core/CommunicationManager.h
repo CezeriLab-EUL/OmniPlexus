@@ -69,8 +69,8 @@
  * the first registered transport (TransportManager::firstActiveID()). So a
  * reply sent from the command callback goes back where the command came
  * from. Telemetry, settings and TIMEOUT responses don't change it. If that
- * transport is removed, default sends fail until another command or
- * response arrives.
+ * transport has since been removed, the first registered transport is used
+ * instead.
  *
  * @keywords ACK, sequence number, forwarding, routing
  */
@@ -112,8 +112,9 @@ public:
 private:
   IEncoder *encoder;
   TransportManager *transportManager;
-  // The default transport (see the class comment): written by
-  // processCommands()/processResponses(), read by the dispatch paths.
+  // The default transport (see the class comment). Written by
+  // processCommands()/processResponses() and read by resolveTransportID(),
+  // both under the send lock.
   uint8_t lastSourceTransportID = ProtocolConstants::TRANSPORT_ID_DEFAULT;
   CommandQueue queue;
   ResponseQueue responseQueue;
@@ -279,24 +280,33 @@ private:
     }
   }
 
+  // Picks the transport for a send; call it with the send lock held. An
+  // explicit ID is returned unchanged, even if no transport has it (the send
+  // then fails). For TRANSPORT_ID_DEFAULT: the transport of the last command
+  // or response if it is still registered, else the first active one, else
+  // TRANSPORT_ID_DEFAULT.
+  uint8_t resolveTransportID(uint8_t requested) {
+    if (requested != ProtocolConstants::TRANSPORT_ID_DEFAULT) {
+      return requested;
+    }
+    if (lastSourceTransportID != ProtocolConstants::TRANSPORT_ID_DEFAULT &&
+        transportManager->get(lastSourceTransportID) != nullptr) {
+      return lastSourceTransportID;
+    }
+    return transportManager->firstActiveID();
+  }
+
   bool doDispatchCommand(const Command &cmd, uint8_t transportID,
                          bool requiresAck) {
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
 
-    uint8_t resolvedID =
-        (transportID == ProtocolConstants::TRANSPORT_ID_DEFAULT)
-            ? lastSourceTransportID
-            : transportID;
-
+    const uint8_t resolvedID = resolveTransportID(transportID);
     if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-      resolvedID = transportManager->firstActiveID();
-      if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-        LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
-        return false;
-      }
+      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
+      return false;
     }
 
     uint8_t seqNum = ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET;
@@ -359,22 +369,15 @@ private:
 
   bool doDispatchTelemetry(const Telemetry &value, uint8_t transportID,
                            bool toAll) {
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
 
-    uint8_t resolvedID =
-        (transportID == ProtocolConstants::TRANSPORT_ID_DEFAULT)
-            ? lastSourceTransportID
-            : transportID;
-
+    const uint8_t resolvedID = resolveTransportID(transportID);
     if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-      resolvedID = transportManager->firstActiveID();
-      if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-        LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
-        return false;
-      }
+      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
+      return false;
     }
 
     const SerializedData frame = encoder->serializeTelemetry(value);
@@ -392,21 +395,15 @@ private:
 
   bool doDispatchResponse(const CommandResponse &response,
                           uint8_t transportID) {
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
 
-    uint8_t resolvedID =
-        (transportID == ProtocolConstants::TRANSPORT_ID_DEFAULT)
-            ? lastSourceTransportID
-            : transportID;
+    const uint8_t resolvedID = resolveTransportID(transportID);
     if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-      resolvedID = transportManager->firstActiveID();
-      if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-        LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
-        return false;
-      }
+      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
+      return false;
     }
 
     const SerializedData frame = encoder->serializeResponse(response);
@@ -626,7 +623,7 @@ public:
    */
   bool dispatchCommandToAll(const Command &cmd) {
     MutexGuard guard(sendMutex);
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
@@ -652,22 +649,15 @@ public:
       const SettingsData &setting,
       uint8_t transportID = ProtocolConstants::TRANSPORT_ID_DEFAULT) {
     MutexGuard guard(sendMutex);
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
 
-    uint8_t resolvedID =
-        (transportID == ProtocolConstants::TRANSPORT_ID_DEFAULT)
-            ? lastSourceTransportID
-            : transportID;
-
+    const uint8_t resolvedID = resolveTransportID(transportID);
     if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-      resolvedID = transportManager->firstActiveID();
-      if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-        LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
-        return false;
-      }
+      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
+      return false;
     }
 
     const SerializedData frame = encoder->serializeSetting(setting);
@@ -690,7 +680,7 @@ public:
    */
   bool dispatchSettingToAll(const SettingsData &setting) {
     MutexGuard guard(sendMutex);
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return false;
     }
@@ -764,7 +754,7 @@ public:
   void listen() {
     MutexGuard guard(listenMutex);
 
-    if (!encoder || !transportManager) {
+    if (!encoder) {
       LOG(LogLevel::OP_ERROR, "Communication manager not initialized");
       return;
     }
@@ -798,7 +788,12 @@ public:
         LOG(LogLevel::OP_ERROR, "Failed to unpack command from queue");
         continue;
       }
-      lastSourceTransportID = packed.sourceTransportID;
+      {
+        // Same lock as the reads in resolveTransportID(); released before
+        // the callback, which may send.
+        MutexGuard guard(sendMutex);
+        lastSourceTransportID = packed.sourceTransportID;
+      }
       callback(cmd, packed.seqNum, packed.sourceTransportID, callbackContext);
     }
   }
@@ -827,7 +822,12 @@ public:
     }
     QueuedResponse queued;
     while (responseQueue.pop(queued)) {
-      lastSourceTransportID = queued.sourceTransportID;
+      {
+        // Same lock as the reads in resolveTransportID(); released before
+        // the callback, which may send.
+        MutexGuard guard(sendMutex);
+        lastSourceTransportID = queued.sourceTransportID;
+      }
       responseCallback(queued.response, queued.sourceTransportID,
                        responseCallbackContext);
     }
