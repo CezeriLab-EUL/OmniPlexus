@@ -45,18 +45,16 @@ struct TriggerConfig {
    * @brief Makes a trigger that sends the value after an update when it
    *        differs enough from the last value sent.
    *
-   * - Numbers are compared as float, and a change is sent when the new
-   *   value differs from the last value sent by at least `threshold`, up or
-   *   down. For integer types, any threshold above 0 and up to 1 sends every
-   *   change. A threshold of 0 or less sends every update, even of the same
-   *   value.
+   * - A number is sent when it differs from the last value sent by at least
+   *   `threshold`, up or down. Integers are compared exactly, in their own
+   *   type. An update to the same value is never sent.
+   * - A threshold of 0 or less sends every change. For integer types, any
+   *   threshold up to 1 does too.
    * - It compares with the last value sent, not the previous update, so
    *   small changes add up until they reach the threshold.
-   * - UINT32 and INT32 values above about 16 million lose precision as
-   *   float, so a small change of a large value may not be seen.
    * - A string is sent whenever its text changes; `threshold` is ignored.
-   * - Before the first send, the last value counts as 0 (or an empty
-   *   string), so a first value that close to 0 isn't sent.
+   * - The first value is always sent, and so is a value whose type differs
+   *   from the last value sent. Nothing is sent before the first update.
    *
    * @param threshold Smallest change to send, in the value's own units.
    * @return The trigger.
@@ -72,9 +70,9 @@ struct TriggerConfig {
    * @brief Makes a trigger that sends the current value every
    *        `intervalMs`, whether or not it changed.
    *
-   * It is sent even before the value is first updated, as an empty value.
-   * The first send comes once the clock has passed `intervalMs`, so usually
-   * at the first check after registering. Each interval counts from the
+   * Nothing is sent until the value is first updated. The first send comes
+   * once the clock has passed `intervalMs`, so usually at the first check
+   * after that. Each interval counts from the
    * previous send, so the timing drifts by up to one check.
    *
    * @param intervalMs Time between sends, in milliseconds; 0 sends at every

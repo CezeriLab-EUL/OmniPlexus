@@ -61,55 +61,67 @@ private:
     return -1;
   }
 
+  // Distance between two values of the same integer type (32 bits or
+  // fewer), computed in that type: in uint32_t the difference is exact, with
+  // no overflow and no float rounding of large values.
+  template <typename T>
+  static uint32_t intDistance(const ValueSource &a, const ValueSource &b) {
+    const T x = static_cast<T>(a);
+    const T y = static_cast<T>(b);
+    return (x >= y) ? static_cast<uint32_t>(x) - static_cast<uint32_t>(y)
+                    : static_cast<uint32_t>(y) - static_cast<uint32_t>(x);
+  }
+
   bool shouldSend(const TelemetryEntry &entry) const {
     switch (entry.trigger.type) {
     case TriggerType::ON_CHANGE: {
       if (!entry.dirty)
         return false;
 
+      // Nothing sent yet, or the type changed: there is nothing to compare
+      // with, so it counts as a change.
+      if (entry.lastSent.getType() == ValueType::EMPTY ||
+          entry.lastSent.getType() != entry.current.getType()) {
+        return true;
+      }
+
       if (entry.current.getType() == ValueType::STRING) {
         return memcmp(entry.current.getData(), entry.lastSent.getData(),
                       entry.current.getDataSize()) != 0;
       }
 
-      float current = 0.0f;
-      float last = 0.0f;
+      const float threshold = entry.trigger.threshold;
+      uint32_t distance = 0;
 
       switch (entry.current.getType()) {
       case ValueType::UINT8:
-        current = static_cast<uint8_t>(entry.current);
-        last = static_cast<uint8_t>(entry.lastSent);
+        distance = intDistance<uint8_t>(entry.current, entry.lastSent);
         break;
       case ValueType::INT8:
-        current = static_cast<int8_t>(entry.current);
-        last = static_cast<int8_t>(entry.lastSent);
+        distance = intDistance<int8_t>(entry.current, entry.lastSent);
         break;
       case ValueType::UINT16:
-        current = static_cast<uint16_t>(entry.current);
-        last = static_cast<uint16_t>(entry.lastSent);
+        distance = intDistance<uint16_t>(entry.current, entry.lastSent);
         break;
       case ValueType::INT16:
-        current = static_cast<int16_t>(entry.current);
-        last = static_cast<int16_t>(entry.lastSent);
+        distance = intDistance<int16_t>(entry.current, entry.lastSent);
         break;
       case ValueType::UINT32:
-        current = static_cast<uint32_t>(entry.current);
-        last = static_cast<uint32_t>(entry.lastSent);
+        distance = intDistance<uint32_t>(entry.current, entry.lastSent);
         break;
       case ValueType::INT32:
-        current = static_cast<int32_t>(entry.current);
-        last = static_cast<int32_t>(entry.lastSent);
+        distance = intDistance<int32_t>(entry.current, entry.lastSent);
         break;
-      case ValueType::FLOAT:
-        current = static_cast<float>(entry.current);
-        last = static_cast<float>(entry.lastSent);
-        break;
+      case ValueType::FLOAT: {
+        const float diff = static_cast<float>(entry.current) -
+                           static_cast<float>(entry.lastSent);
+        return diff != 0.0f && (diff >= threshold || -diff >= threshold);
+      }
       default:
         return true;
       }
-      const float diff = current - last;
-      return (diff >= entry.trigger.threshold) ||
-             (diff <= -entry.trigger.threshold);
+      // A real change only, of at least the threshold.
+      return distance != 0 && static_cast<float>(distance) >= threshold;
     }
 
     case TriggerType::PERIODIC: {
@@ -153,8 +165,8 @@ public:
   /**
    * @brief Adds a telemetry source with a trigger.
    *
-   * Its value starts empty. A source that was disabled, unregistered and is
-   * now registered again stays disabled.
+   * Its value starts empty, and it starts enabled. It isn't sent until its
+   * value is first updated.
    *
    * @param sourceID The source's ID.
    * @param trigger When to send it; make it with a TriggerConfig factory
@@ -176,6 +188,7 @@ public:
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
       if (!entries[i].active) {
         entries[i].active = true;
+        entries[i].enabled = true;
         entries[i].trigger = trigger;
         entries[i].lastSentTimeMs = 0;
         entries[i].dirty = false;
@@ -211,8 +224,9 @@ public:
    * @brief Sends every enabled source whose trigger fires (see
    *        TriggerConfig).
    *
-   * ON_REQUEST sources are never sent here. Call it regularly
-   * (OpxDevice::update() and OpxSession's processing thread do).
+   * ON_REQUEST sources, and sources never updated, are never sent here.
+   * Call it regularly (OpxDevice::update() and OpxSession's processing
+   * thread do).
    */
   void send() {
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
@@ -220,6 +234,8 @@ public:
         continue;
       if (!entries[i].enabled)
         continue;
+      if (entries[i].current.getType() == ValueType::EMPTY)
+        continue; // never updated: nothing to send
       if (shouldSend(entries[i])) {
         doSend(entries[i]);
       }
@@ -249,13 +265,18 @@ public:
    * with this value, and a PERIODIC interval restarts.
    *
    * @param sourceID The source's ID.
-   * @return true if the ID is registered, whether or not the send worked;
-   *         false, with a warning, otherwise.
+   * @return true if the ID is registered and has a value, whether or not
+   *         the send worked; false, with a warning, if the ID isn't
+   *         registered or its value was never updated.
    */
   bool sendOne(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
       LOG(LogLevel::OP_WARNING, "sendOne: unregistered telemetry source");
+      return false;
+    }
+    if (entries[idx].current.getType() == ValueType::EMPTY) {
+      LOG(LogLevel::OP_WARNING, "sendOne: telemetry source has no value yet");
       return false;
     }
     doSend(entries[idx]);
@@ -265,10 +286,13 @@ public:
   /**
    * @brief Sends every registered source now, whatever its trigger,
    *        including disabled ones.
+   *
+   * Sources never updated are skipped.
    */
   void sendAll() {
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
-      if (entries[i].active) {
+      if (entries[i].active &&
+          entries[i].current.getType() != ValueType::EMPTY) {
         doSend(entries[i]);
       }
     }
@@ -314,8 +338,6 @@ public:
 
   /**
    * @brief Removes a source and forgets its values.
-   *
-   * Its enabled or disabled state is kept if the ID is registered again.
    *
    * @param sourceID The source's ID.
    * @return true if it was registered; false, with a warning, otherwise.
