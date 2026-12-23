@@ -109,10 +109,11 @@ public:
    * processing threads.
    *
    * Don't call it from the onTelemetry() or onSetting() handler: those run on
-   * the listener thread. There it does nothing and logs an error. The
-   * onCommand() and onResponse() handlers run on the processing thread; from
-   * there it works except for the last transport, because the processing
-   * thread can't wait for itself to stop.
+   * the listener thread. There it does nothing and logs an error. The other
+   * handlers (commands, responses, protocol hooks and device events) run on
+   * the processing thread. From there it works, except for the last
+   * transport: the processing thread can't wait for itself to stop, so it
+   * does nothing and logs an error.
    *
    * @param category The kind of transport.
    * @param instance Which transport of that kind.
@@ -123,8 +124,9 @@ public:
    * @brief Stops the listener and processing threads, then closes and
    *        deletes every transport.
    *
-   * Don't call it from any OmniPlexus handler: they run on those threads,
-   * and a thread can't wait for itself to stop.
+   * Don't call it from an OmniPlexus handler: most run on those threads, and
+   * a thread can't wait for itself to stop. On those threads it does nothing
+   * and logs an error.
    */
   void disconnectAll();
 
@@ -285,6 +287,9 @@ private:
   // True if the caller is the listener thread, which holds listenMutex (not
   // recursive) while it runs the telemetry and setting callbacks.
   bool calledFromListener() const;
+
+  // True if the caller is the processing thread, which stopThreads() joins.
+  bool calledFromProcessing() const;
 
   // The constructor's work, compiled with OmniPlexus's own values.
   void construct();

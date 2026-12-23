@@ -170,6 +170,12 @@ void OpxSession::disconnect(OpxTransportCategory category, uint8_t instance) {
     return;
   }
   const uint8_t id = opxComposeSessionTransportID(category, instance);
+  // Checked before the devices are forgotten; removeTransport() checks too.
+  if (activeSlots == 1 && findSlot(id) != nullptr && calledFromProcessing()) {
+    LOG(LogLevel::OP_ERROR, "OpxSession: disconnect() can't close the last "
+                            "transport from the processing thread.");
+    return;
+  }
   deviceRegistry.removeByTransport(id);
   removeTransport(id);
   // controllerMap intentionally not cleared — controllers survive
@@ -177,6 +183,12 @@ void OpxSession::disconnect(OpxTransportCategory category, uint8_t instance) {
 }
 
 void OpxSession::disconnectAll() {
+  // stopThreads() joins both threads; neither can join itself.
+  if (calledFromListener() || calledFromProcessing()) {
+    LOG(LogLevel::OP_ERROR, "OpxSession: disconnectAll() can't be called from "
+                            "an OmniPlexus callback.");
+    return;
+  }
   // Threads must be stopped before transports are deleted. The listener thread
   // calls accumulate() on active transports — deleting a transport while the
   // thread is reading from it is undefined behavior.
@@ -575,6 +587,12 @@ void OpxSession::removeTransport(uint8_t id) {
   // This ensures the listener thread is not calling accumulate() on a
   // transport we are about to delete.
   if (activeSlots == 1) {
+    // stopThreads() joins the processing thread, which can't join itself.
+    if (calledFromProcessing()) {
+      LOG(LogLevel::OP_ERROR, "OpxSession: can't remove the last transport "
+                              "from the processing thread.");
+      return;
+    }
     stopThreads();
     tm.remove(id);
     delete slot->transport;
@@ -660,6 +678,11 @@ void OpxSession::startThreads() {
 bool OpxSession::calledFromListener() const {
   return listenerThread.joinable() &&
          std::this_thread::get_id() == listenerThread.get_id();
+}
+
+bool OpxSession::calledFromProcessing() const {
+  return processingThread.joinable() &&
+         std::this_thread::get_id() == processingThread.get_id();
 }
 
 void OpxSession::stopThreads() {

@@ -130,10 +130,10 @@ public:
   /**
    * @brief Closes and deletes every transport, and stops the listen task.
    *
-   * Like end(), don't call it from the onTelemetry() or onSetting() handler.
-   * Unlike end(), it doesn't check: on ESP32 it would wait forever for the
-   * listen task to stop, and elsewhere it would delete a transport that is
-   * still in use.
+   * Like end(), don't call it from the onTelemetry() or onSetting() handler:
+   * on ESP32 it would wait forever for the listen task to stop, and elsewhere
+   * it would delete a transport that is still in use. There it does nothing
+   * and logs an error.
    */
   void endAll();
 

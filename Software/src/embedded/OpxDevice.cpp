@@ -174,6 +174,13 @@ void OpxDevice::end(OpxDeviceTransportCategory category, uint8_t instance) {
 }
 
 void OpxDevice::endAll() {
+  // On the listen task, stopListenTask() would wait for itself forever; in a
+  // listen run by update(), the transport being read would be deleted.
+  if (calledFromListen()) {
+    LOG(LogLevel::OP_ERROR, "OpxDevice: endAll() can't be called from a "
+                            "telemetry or setting callback.");
+    return;
+  }
 
 #ifdef OPX_TARGET_ESP32
   stopListenTask();
