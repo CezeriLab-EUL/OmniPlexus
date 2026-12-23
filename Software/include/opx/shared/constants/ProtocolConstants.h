@@ -84,6 +84,8 @@ enum class FrameType : uint8_t {
 };
 
 /// @brief Result of a command, as reported in a CommandResponse.
+///
+/// Every value except TIMEOUT is sent by the device that ran the command.
 enum class ResponseStatus : uint8_t {
   OK = 0x00,                   ///< The command was run.
   UNKNOWN_COMMAND_TYPE = 0X01, ///< The device doesn't know this command type.
@@ -91,6 +93,10 @@ enum class ResponseStatus : uint8_t {
   HARDWARE_BUSY = 0X03,        ///< The hardware was busy; not run.
   HARDWARE_FAULT = 0X04,       ///< The hardware reported a fault.
   NOT_SUPPORTED = 0X05,        ///< Known command, but not supported.
+  /// No response arrived within `ACK_TIMEOUT_MS` (Config.h). Never sent or
+  /// received: CommunicationManager reports it locally, and drops any
+  /// received response that carries this value.
+  TIMEOUT = 0xFF,
 };
 
 /// @brief Builds the header byte of a frame of the given type.

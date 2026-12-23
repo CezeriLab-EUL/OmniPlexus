@@ -642,6 +642,7 @@ void OpxDevice::ensureCommunicationManager() {
   if (cm)
     return;
   cm = new CommunicationManager(&encoder, &tm, &sendMutex, &listenMutex);
+  cm->setClock(&clock);
   rewireHandlers();
 }
 

@@ -10,6 +10,7 @@
 #include "opx/shared/core/platform.h" // IWYU pragma: keep
 #include "opx/shared/interfaces/IEncoder.h"
 #include "opx/shared/interfaces/IMutex.h"
+#include "opx/shared/interfaces/IPlatformClock.h"
 #include "opx/shared/types/ProtocolTypes.h"
 #include "opx/shared/utils/CommandQueue.h"
 #include "opx/shared/utils/Logger.h"
@@ -49,6 +50,7 @@ private:
   void *forwardCallbackContext = nullptr;
   IMutex *sendMutex = nullptr;
   IMutex *listenMutex = nullptr;
+  IPlatformClock *clock = nullptr;
 
   struct MutexGuard {
     IMutex *mutex;
@@ -147,10 +149,20 @@ private:
     } else if (frameType == ProtocolConstants::FrameType::RESPONSE) {
       CommandResponse response;
       if (encoder->deserializeResponse(frame, response)) {
-        if (response.seqNum != ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET) {
-          pendingAcks.resolve(response.seqNum, response.commandType);
+        if (response.status == ProtocolConstants::ResponseStatus::TIMEOUT) {
+          // TIMEOUT is reported locally only; a peer must never send it.
+          LOG(LogLevel::OP_WARNING,
+              "Received response with the local TIMEOUT status, discarding");
+        } else if (response.seqNum !=
+                       ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET &&
+                   !pendingAcks.resolve(response.seqNum,
+                                        response.commandType)) {
+          // Late (already reported as TIMEOUT), duplicate, or not ours.
+          LOG(LogLevel::OP_DEBUG,
+              "Response matches no pending command, discarding");
+        } else {
+          responseQueue.push(response, tagged.transportID);
         }
-        responseQueue.push(response, tagged.transportID);
       } else {
         LOG(LogLevel::OP_ERROR, "Failed to deserialize response");
       }
@@ -217,17 +229,49 @@ private:
                        ? ProtocolConstants::SEQ_NUM_MIN
                        : nextSeqNum + 1;
 
-      pendingAcks.push({seqNum, cmd.commandType});
+      const uint32_t sentAtMs = clock ? clock->millis() : 0;
+      pendingAcks.push({seqNum, cmd.commandType, sentAtMs, resolvedID});
     }
 
     const SerializedData frame = encoder->serializeCommand(cmd, seqNum);
 
     if (frame.size == 0) {
       LOG(LogLevel::OP_ERROR, "Failed to serialize command");
+      if (requiresAck) {
+        pendingAcks.resolve(seqNum, cmd.commandType);
+      }
       return false;
     }
 
-    return transportManager->send(frame, resolvedID);
+    if (!transportManager->send(frame, resolvedID)) {
+      // Nothing was sent, so no acknowledgement can come: stop waiting.
+      if (requiresAck) {
+        pendingAcks.resolve(seqNum, cmd.commandType);
+      }
+      return false;
+    }
+    return true;
+  }
+
+  // Removes pending acknowledgements older than ACK_TIMEOUT_MS and reports
+  // each one to the response callback as a TIMEOUT response. The queue
+  // releases its lock before each callback.
+  void expirePendingAcks() {
+    if (!clock) {
+      return;
+    }
+    PendingAckEntry expired;
+    while (pendingAcks.popExpired(*clock, static_cast<uint32_t>(ACK_TIMEOUT_MS),
+                                  expired)) {
+      LOG(LogLevel::OP_WARNING, "Command not acknowledged in time");
+      if (responseCallback) {
+        CommandResponse timeout;
+        timeout.seqNum = expired.seqNum;
+        timeout.commandType = expired.commandType;
+        timeout.status = ProtocolConstants::ResponseStatus::TIMEOUT;
+        responseCallback(timeout, expired.transportID, responseCallbackContext);
+      }
+    }
   }
 
   bool doDispatchTelemetry(const Telemetry &value, uint8_t transportID,
@@ -301,11 +345,35 @@ public:
     transportManager->onFrameReceived(onFrameReceivedStatic, this);
   }
 
+  /**
+   * @brief Sets the clock used to time out unacknowledged commands.
+   *
+   * OpxDevice and OpxSession pass their own clock. Without a clock, commands
+   * sent with `requiresAck` are never timed out.
+   *
+   * @param c The clock, or nullptr to stop timing out.
+   */
+  void setClock(IPlatformClock *c) { clock = c; }
+
   void onCommandReceived(CommandCallback cb, void *context = nullptr) {
     callback = cb;
     callbackContext = context;
   }
 
+  /**
+   * @brief Sets the function processResponses() calls for each response.
+   *
+   * It receives the responses that arrive and, for a command sent with
+   * `requiresAck` that got no response within `ACK_TIMEOUT_MS` (Config.h), a
+   * response with ProtocolConstants::ResponseStatus::TIMEOUT. For a timeout,
+   * `sourceTransportID` is the transport the command was sent on. Each acked
+   * command gets at most one of the two: a response arriving after its
+   * timeout is dropped. It gets none only if its response arrives while the
+   * response queue is full; that response is dropped with a warning.
+   *
+   * @param cb The function; replaces any previous one.
+   * @param context Pointer passed back to `cb` on every call.
+   */
   void onResponseReceived(CommandResponseCallback cb, void *context = nullptr) {
     responseCallback = cb;
     responseCallbackContext = context;
@@ -326,12 +394,44 @@ public:
     forwardCallbackContext = context;
   }
 
+  /**
+   * @brief Sends a command through the default transport.
+   *
+   * The default is the transport the last command or response came from,
+   * else the first registered one.
+   *
+   * With `requiresAck`, the command gets a sequence number and is tracked
+   * until its response arrives or `ACK_TIMEOUT_MS` (Config.h) passes; either
+   * way, the response callback gets one response for it (see
+   * onResponseReceived()). At most `PENDING_ACK_CAPACITY` commands can wait
+   * at once; when that many are waiting, the command isn't sent. There are no
+   * automatic retries.
+   *
+   * Over HTTP, an acked command currently always times out: the receiving
+   * side is in the HTTP server role, which can't send its response back.
+   *
+   * @param cmd The command.
+   * @param requiresAck Whether to track the command's acknowledgement.
+   * @return true if the command was sent; false if it couldn't be encoded or
+   *         sent, or too many acked commands are waiting.
+   */
   bool dispatch(const Command &cmd, bool requiresAck = false) {
     MutexGuard guard(sendMutex);
     return doDispatchCommand(cmd, ProtocolConstants::TRANSPORT_ID_DEFAULT,
                              requiresAck);
   }
 
+  /**
+   * @brief Sends a command through the transport with an ID.
+   *
+   * Works like dispatch(const Command &, bool), including `requiresAck`.
+   *
+   * @param cmd The command.
+   * @param transportID The transport's ID, or
+   *        ProtocolConstants::TRANSPORT_ID_DEFAULT for the default one.
+   * @param requiresAck Whether to track the command's acknowledgement.
+   * @return true if the command was sent; false otherwise.
+   */
   bool dispatch(const Command &cmd, uint8_t transportID,
                 bool requiresAck = false) {
     MutexGuard guard(sendMutex);
@@ -466,7 +566,17 @@ public:
     }
   }
 
+  /**
+   * @brief Times out overdue acknowledgements, then delivers the received
+   *        responses to the response callback.
+   *
+   * Call it regularly from the thread that should run the response callback
+   * (OpxDevice::update() and OpxSession's processing thread do). Timeouts
+   * are only reported while it runs, so a response can be reported a little
+   * later than `ACK_TIMEOUT_MS`.
+   */
   void processResponses() {
+    expirePendingAcks();
     if (!responseCallback) {
       if (!responseQueue.isEmpty()) {
         LOG(LogLevel::OP_WARNING,

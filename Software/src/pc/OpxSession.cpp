@@ -484,6 +484,7 @@ void OpxSession::ensureCommunicationManager() {
   // handlers registered before connect*() was called are not silently lost.
   // CommunicationManager starts with no callbacks — we must re-register them.
   cm.emplace(&encoder, &tm, &sendMutex, &listenMutex);
+  cm->setClock(&clock);
   rewireHandlers();
 }
 

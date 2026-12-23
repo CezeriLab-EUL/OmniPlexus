@@ -33,6 +33,8 @@ struct QueuedResponse {
  *   as PendingAckQueue.
  * - When it's full, push() drops the new response, logs a warning and
  *   returns false; the queued ones are kept. CommandQueue does the opposite.
+ * - Only received responses pass through it. TIMEOUT responses for
+ *   unacknowledged commands are reported directly by processResponses().
  *
  * **Threads.** push(), pop() and clear() can be called from
  * different threads or cores at once: each takes the queue's own lock, held

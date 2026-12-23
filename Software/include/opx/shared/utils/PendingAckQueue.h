@@ -5,6 +5,7 @@
 #pragma once
 
 #include "opx/shared/core/Config.h"
+#include "opx/shared/interfaces/IPlatformClock.h"
 #include "opx/shared/utils/Logger.h"
 
 #ifdef OPX_TARGET_PC
@@ -15,6 +16,8 @@
 struct PendingAckEntry {
   uint8_t seqNum;       ///< The sequence number it was sent with.
   uint16_t commandType; ///< The command's type.
+  uint32_t sentAtMs;    ///< Clock reading when it was sent.
+  uint8_t transportID;  ///< ID of the transport it was sent on.
 };
 
 /**
@@ -29,10 +32,12 @@ struct PendingAckEntry {
  * - It holds `PENDING_ACK_CAPACITY` entries (Config.h). When it's full,
  *   push() refuses the new entry, logs a warning and returns false, and
  *   CommunicationManager doesn't send the command.
- * - Entries don't time out. One whose response never arrives stays until
- *   clear().
+ * - An entry stays until resolve(), popExpired() or clear() removes it.
+ *   CommunicationManager calls popExpired() from processResponses(), so an
+ *   entry whose response never arrives is removed after `ACK_TIMEOUT_MS`
+ *   (Config.h).
  *
- * **Threads.** push(), resolve() and clear() can be called from
+ * **Threads.** push(), resolve(), popExpired() and clear() can be called from
  * different threads or cores at once: each takes the queue's own lock, held
  * only for the call. The lock is a `std::mutex` on PC, a FreeRTOS critical
  * section (spinlock) on ESP32, and interrupts briefly switched off on other
@@ -74,6 +79,18 @@ private:
   void unlock() { mtx.unlock(); }
 #endif
 
+  // Removes the entry i places after head; the others keep their order.
+  // Call with the lock held.
+  void removeAt(const uint8_t i) {
+    for (uint8_t j = i; j < count - 1; j++) {
+      uint8_t current = (head + j) % CAPACITY;
+      uint8_t next = (head + j + 1) % CAPACITY;
+      buffer[current] = buffer[next];
+    }
+    tail = (tail == 0) ? CAPACITY - 1 : tail - 1;
+    count--;
+  }
+
 public:
   /// @brief Creates an empty queue.
   PendingAckQueue() = default;
@@ -110,13 +127,34 @@ public:
       uint8_t idx = (head + i) % CAPACITY;
       if (buffer[idx].seqNum == seqNum &&
           buffer[idx].commandType == commandType) {
-        for (uint8_t j = i; j < count - 1; j++) {
-          uint8_t current = (head + j) % CAPACITY;
-          uint8_t next = (head + j + 1) % CAPACITY;
-          buffer[current] = buffer[next];
-        }
-        tail = (tail == 0) ? CAPACITY - 1 : tail - 1;
-        count--;
+        removeAt(i);
+        unlock();
+        return true;
+      }
+    }
+    unlock();
+    return false;
+  }
+
+  /// @brief Removes the oldest entry that has waited `timeoutMs` or longer.
+  ///
+  /// The clock is read while the queue is locked, so an entry pushed with a
+  /// reading of the same clock is never older than "now". Elapsed time is
+  /// worked out with 32-bit unsigned subtraction, so it stays correct when
+  /// the clock wraps around.
+  /// @param clock The clock the entries' `sentAtMs` was read from.
+  /// @param timeoutMs How long an entry may wait, in milliseconds.
+  /// @param entryOut Receives the removed entry.
+  /// @return true if an entry was removed; false if none has expired.
+  bool popExpired(const IPlatformClock &clock, const uint32_t timeoutMs,
+                  PendingAckEntry &entryOut) {
+    lock();
+    const uint32_t nowMs = clock.millis();
+    for (uint8_t i = 0; i < count; i++) {
+      const uint8_t idx = (head + i) % CAPACITY;
+      if (static_cast<uint32_t>(nowMs - buffer[idx].sentAtMs) >= timeoutMs) {
+        entryOut = buffer[idx];
+        removeAt(i);
         unlock();
         return true;
       }

@@ -67,6 +67,12 @@
  * When a limit is reached, adding one more fails and logs an error, except
  * where the list says otherwise.
  *
+ * @par Acknowledgement timeout
+ * `ACK_TIMEOUT_MS` (default 1000) is how long, in milliseconds, a command
+ * sent with an acknowledgement request waits for its response. After that,
+ * CommunicationManager stops waiting and reports it to the response callback
+ * with ProtocolConstants::ResponseStatus::TIMEOUT. It is a 32-bit value.
+ *
  * @par Logging
  * `LOGGING_ENABLED` is 0 on constrained targets and 1 otherwise; see
  * Logger.h. `DEBUG_ENABLED` is set alongside it but not used.
@@ -206,6 +212,10 @@
 #else
 #define PENDING_ACK_CAPACITY 8
 #endif
+#endif
+
+#ifndef ACK_TIMEOUT_MS
+#define ACK_TIMEOUT_MS 1000
 #endif
 
 #ifndef MAX_TRANSPORTS
