@@ -11,8 +11,39 @@
 #include "opx/shared/types/RobotData.h"
 #include "opx/shared/utils/Logger.h"
 
+/**
+ * @brief Used by OpxDevice and OpxSession to hold this device's settings
+ *        and answer other devices that read or change them; you don't
+ *        normally create one.
+ *
+ * Settings are configuration values, such as a speed limit or a name, that
+ * another device can read and change remotely. It keeps up to
+ * `MAX_SETTINGS` of them (Config.h), each with an ID from the manifest (the
+ * device's typeShift in the high byte, the setting's number in the low byte)
+ * and a current value.
+ *
+ * Other devices read settings with GET_SETTING_<name> or GET_ALL_SETTINGS
+ * commands and change them with SET_SETTING_<name> commands; the facades
+ * pass those to handleCommand(). Your code changes them with update().
+ *
+ * When a received SET_SETTING_<name> command stores a value, the setting's
+ * own change callback (not on AVR) and then the onAnySettingChanged()
+ * callback run. update() runs no callbacks.
+ *
+ * @par Threads
+ * It has no lock. OpxDevice runs handleCommand() and the callbacks in
+ * `loop()`, inside update(), like your own calls. OpxSession runs them on
+ * its processing thread, while its setting functions run on your thread.
+ *
+ * @keywords configuration, parameter, GET_ALL_SETTINGS, change callback
+ */
 class SettingsManager {
 public:
+  /// Called by handleCommand() after a received SET_SETTING_<name> command
+  /// stores a value, even if the value didn't change: in OpxDevice::update()
+  /// or on OpxSession's processing thread. `settingID` is the setting,
+  /// `newValue` its new value (valid only during the call), and `context`
+  /// the pointer given with the callback.
   using SettingChangedCallback = void (*)(uint16_t settingID,
                                           const ValueSource &newValue,
                                           void *context);
@@ -66,6 +97,11 @@ private:
   }
 
 public:
+  /**
+   * @brief Creates a manager with no settings.
+   *
+   * @param cm Used to send setting values; if nullptr, nothing is sent.
+   */
   explicit SettingsManager(CommunicationManager *cm) : commManager(cm) {
     for (uint8_t i = 0; i < MAX_SETTINGS; i++) {
       entries[i].active = false;
@@ -76,6 +112,15 @@ public:
     }
   }
 
+  /**
+   * @brief Adds a setting of a type, starting at that type's zero value (0,
+   *        0.0 or an empty string).
+   *
+   * @param settingID The setting's ID.
+   * @param type Its type.
+   * @return true if it was added; false, with a log, if the ID is already
+   *         registered or `MAX_SETTINGS` settings are registered.
+   */
   bool registerSetting(uint16_t settingID, ValueType type) {
     if (count >= MAX_SETTINGS) {
       LOG(LogLevel::OP_ERROR, "Max settings reached");
@@ -100,6 +145,11 @@ public:
     return false;
   }
 
+  /**
+   * @brief Sends every setting's value through every transport.
+   *
+   * Send failures aren't reported.
+   */
   void broadcastAll() {
     if (!commManager)
       return;
@@ -110,6 +160,13 @@ public:
     }
   }
 
+  /**
+   * @brief Sends one setting's value through every transport.
+   *
+   * Logs a warning for an unregistered ID. Send failures aren't reported.
+   *
+   * @param settingID The setting's ID.
+   */
   void broadcastOne(uint16_t settingID) {
     if (!commManager)
       return;
@@ -121,6 +178,21 @@ public:
     commManager->dispatchSettingToAll(entries[idx].current);
   }
 
+  /**
+   * @brief Sets a setting's value from your own code.
+   *
+   * No change callbacks run. The value's type isn't checked: it replaces the
+   * setting's type too.
+   *
+   * @param settingID The setting's ID.
+   * @param value The new value.
+   * @param broadcast true to also send the new value through every
+   *        transport.
+   * @return true if the value was stored, even if the broadcast failed;
+   *         false if the ID isn't registered (with a warning), or if
+   *         `broadcast` is set and there is no CommunicationManager (the
+   *         value is stored anyway).
+   */
   bool update(uint16_t settingID, const ValueSource &value,
               bool broadcast = false) {
     const int16_t idx = findIndex(settingID);
@@ -140,6 +212,26 @@ public:
     return true;
   }
 
+  /**
+   * @brief Answers a received settings command.
+   *
+   * The facades call it for GET_ALL_SETTINGS and for every GET_SETTING_ and
+   * SET_SETTING_ command addressed to this device:
+   * - GET_ALL_SETTINGS sends every setting's value back.
+   * - GET_SETTING_<name> sends that setting's value back.
+   * - SET_SETTING_<name> stores the command's parameter, sends the stored
+   *   value back as confirmation, then runs the change callbacks, even if
+   *   the value didn't change.
+   *
+   * The new value's type isn't checked against the registered type; it is
+   * the type the manifest gives the SET_SETTING_ command.
+   *
+   * @param cmd The command.
+   * @param transportID The transport it came from; answers are sent there
+   *        (ProtocolConstants::TRANSPORT_ID_DEFAULT: the default transport).
+   * @return true if it was handled; false, with a warning, if it isn't a
+   *         settings command or the setting isn't registered.
+   */
   bool handleCommand(const Command &cmd, uint8_t transportID) {
     const uint16_t cmdType = cmd.commandType;
 
@@ -184,6 +276,14 @@ public:
     return true;
   }
 
+  /**
+   * @brief Returns a setting's current value.
+   *
+   * @param settingID The setting's ID.
+   * @return The setting, or nullptr if the ID isn't registered. It points
+   *         into the manager and changes with update() and received
+   *         commands.
+   */
   const SettingsData *get(uint16_t settingID) const {
     const int16_t idx = findIndex(settingID);
     if (idx < 0)
@@ -192,6 +292,18 @@ public:
   }
 
 #ifndef OPX_PLATFORM_AVR
+  /**
+   * @brief Sets the function run when a received SET_SETTING_<name> command
+   *        stores this setting.
+   *
+   * Not available on AVR boards; use onAnySettingChanged() there.
+   *
+   * @param settingID The setting's ID.
+   * @param cb The function, or nullptr; replaces any previous one.
+   * @param context Pointer passed back to `cb` on every call.
+   * @return true if the setting is registered; false, with a warning,
+   *         otherwise.
+   */
   bool attachCallback(uint16_t settingID, SettingChangedCallback cb,
                       void *context = nullptr) {
     const int16_t idx = findIndex(settingID);
@@ -204,10 +316,24 @@ public:
     return true;
   }
 #endif
+  /**
+   * @brief Sets the function run when a received SET_SETTING_<name> command
+   *        stores any setting.
+   *
+   * It runs after that setting's own callback.
+   *
+   * @param cb The function, or nullptr; replaces any previous one.
+   * @param context Pointer passed back to `cb` on every call.
+   */
   void onAnySettingChanged(SettingChangedCallback cb, void *context = nullptr) {
     globalCallback = cb;
     globalCallbackContext = context;
   }
 
+  /**
+   * @brief Returns how many settings are registered.
+   *
+   * @return From 0 to `MAX_SETTINGS`.
+   */
   uint8_t registeredCount() const { return count; }
 };

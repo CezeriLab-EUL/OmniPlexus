@@ -9,10 +9,47 @@
 #include "opx/shared/interfaces/IPlatformClock.h"
 #include "opx/shared/utils/Logger.h"
 
+/**
+ * @brief Used by OpxDevice and OpxSession to track which other devices
+ *        (peers) are connected; you don't normally create one.
+ *
+ * A device counts as connected once it has announced itself: the facades
+ * call handleAnnounce() for each ANNOUNCE command they receive, for example
+ * in reply to discovery. Each device is identified by its typeShift, the
+ * device-type number from its manifest (0 to 31, the top five bits of its
+ * command types), and the registry remembers the transport its last
+ * announcement came from. It holds up to `MAX_DISCOVERED_DEVICES` devices
+ * (Config.h).
+ *
+ * With a clock set, a connected device that isn't heard from for the device
+ * timeout (5000 ms unless setDeviceTimeout() changes it) is removed by
+ * checkTimeouts() as disconnected. "Heard from" means an announcement or a
+ * heartbeat, which the facades pass to handleAnnounce() and markAlive().
+ * Without a clock, devices never time out.
+ *
+ * @par Threads
+ * It has no lock. OpxDevice uses it from `loop()`: update() runs
+ * checkTimeouts(), and the commands it processes call handleAnnounce() and
+ * markAlive(). OpxSession calls those on its processing thread, while
+ * isConnected(), transportIDFor(), the callback setters and disconnect()
+ * (removeByTransport()) run on your thread.
+ *
+ * @keywords discovery, announce, heartbeat, peer, timeout
+ */
 class DeviceRegistry {
 public:
+  /// Called by handleAnnounce() when a device is added, on the thread that
+  /// runs it (OpxDevice: `loop()`, inside update(); OpxSession: the
+  /// processing thread). `typeShift` is the device's type number,
+  /// `transportID` the transport its announcement came from, and `context`
+  /// the pointer given to onDeviceConnected().
   using DeviceConnectedCallback = void (*)(uint8_t typeShift,
                                            uint8_t transportID, void *context);
+  /// Called when a device is removed: by checkTimeouts() when it timed out,
+  /// or by handleDisconnect(), removeByTransport() or clear(), on the thread
+  /// that calls them. `typeShift` is the device's type number, `transportID`
+  /// the transport it was last announced on, and `context` the pointer given
+  /// to onDeviceDisconnected().
   using DeviceDisconnectedCallback = void (*)(uint8_t typeShift,
                                               uint8_t transportID,
                                               void *context);
@@ -49,14 +86,45 @@ private:
   }
 
 public:
+  /**
+   * @brief Creates an empty registry.
+   *
+   * @param clock Clock used to time devices out, or nullptr; without one,
+   *        devices never time out (see setClock()).
+   */
   DeviceRegistry(IPlatformClock *clock = nullptr) : clock(clock) {
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
       entries[i].active = false;
     }
   }
 
+  /**
+   * @brief Sets the clock used to time devices out.
+   *
+   * A device added while there was no clock isn't timed out until it is
+   * heard from again with one.
+   *
+   * @param c The clock, or nullptr to stop timing devices out.
+   */
   void setClock(IPlatformClock *c) { clock = c; }
+  /**
+   * @brief Sets how long a connected device may stay silent before
+   *        checkTimeouts() removes it.
+   *
+   * It applies to devices already connected too.
+   *
+   * @param timeoutMs Time in milliseconds; the default is 5000.
+   */
   void setDeviceTimeout(uint32_t timeoutMs) { deviceTimeoutMs = timeoutMs; }
+  /**
+   * @brief Records that a connected device was just heard from, which
+   *        restarts its timeout.
+   *
+   * Does nothing for a device that isn't connected (it must announce first)
+   * or when there is no clock.
+   *
+   * @param typeShift The device's type number.
+   */
   void markAlive(uint8_t typeShift) {
     if (!clock)
       return;
@@ -67,6 +135,19 @@ public:
     entries[idx].seen = true;
   }
 
+  /**
+   * @brief Adds a device that announced itself, or refreshes one already
+   *        connected.
+   *
+   * A new device is added with the transport the announcement came from,
+   * and the connected callback runs. For a device already connected, it
+   * takes the new transport and restarts the timeout, without a callback.
+   * When `MAX_DISCOVERED_DEVICES` devices are connected, a new one isn't
+   * added and an error is logged.
+   *
+   * @param typeShift The device's type number.
+   * @param transportID The transport the announcement came from.
+   */
   void handleAnnounce(uint8_t typeShift, uint8_t transportID) {
     const int16_t idx = findIndex(typeShift);
 
@@ -102,6 +183,15 @@ public:
     }
   }
 
+  /**
+   * @brief Removes a device and runs the disconnected callback.
+   *
+   * Logs a warning if the device isn't connected. The facades don't call it
+   * today; devices leave through checkTimeouts(), removeByTransport() and
+   * clear().
+   *
+   * @param typeShift The device's type number.
+   */
   void handleDisconnect(uint8_t typeShift) {
     const int16_t idx = findIndex(typeShift);
     if (idx < 0) {
@@ -120,6 +210,15 @@ public:
     }
   }
 
+  /**
+   * @brief Removes every connected device that wasn't heard from within the
+   *        device timeout, running the disconnected callback for each.
+   *
+   * Call it regularly (OpxDevice::update() and OpxSession's processing
+   * thread do). It does nothing without a clock, skips devices that haven't
+   * been heard from since a clock was set, and keeps working when the clock
+   * wraps around.
+   */
   void checkTimeouts() {
     if (!clock)
       return;
@@ -146,21 +245,52 @@ public:
     }
   }
 
+  /**
+   * @brief Sets the function called when a device is added.
+   *
+   * @param cb The function, or nullptr; replaces any previous one.
+   * @param context Pointer passed back to `cb` on every call.
+   */
   void onDeviceConnected(DeviceConnectedCallback cb, void *context = nullptr) {
     connectedCallback = cb;
     connectedCallbackContext = context;
   }
 
+  /**
+   * @brief Sets the function called when a device is removed.
+   *
+   * @param cb The function, or nullptr; replaces any previous one.
+   * @param context Pointer passed back to `cb` on every call.
+   */
   void onDeviceDisconnected(DeviceDisconnectedCallback cb,
                             void *context = nullptr) {
     disconnectedCallback = cb;
     disconnectedCallbackContext = context;
   }
 
+  /**
+   * @brief Returns whether a device is connected.
+   *
+   * Inside the disconnected callback it already returns false for the
+   * device being removed, except when removeByTransport() or clear() removes
+   * it: then it still returns true.
+   *
+   * @param typeShift The device's type number.
+   * @return true from the device's announcement until it is removed.
+   */
   bool isConnected(uint8_t typeShift) const {
     return findIndex(typeShift) >= 0;
   }
 
+  /**
+   * @brief Returns the transport a connected device was last announced on.
+   *
+   * @param typeShift The device's type number.
+   * @return The transport ID, or 0xFF if the device isn't connected. 0xFF
+   *         is also ProtocolConstants::TRANSPORT_ID_DEFAULT, so passing it
+   *         to a send function sends through the default transport instead
+   *         of failing; check isConnected() first.
+   */
   uint8_t transportIDFor(uint8_t typeShift) const {
     const int16_t idx = findIndex(typeShift);
     if (idx < 0)
@@ -168,8 +298,23 @@ public:
     return entries[idx].transportID;
   }
 
+  /**
+   * @brief Returns how many devices are connected.
+   *
+   * @return From 0 to `MAX_DISCOVERED_DEVICES`.
+   */
   uint8_t connectedCount() const { return count; }
 
+  /**
+   * @brief Removes every device last announced on a transport, running the
+   *        disconnected callback for each.
+   *
+   * OpxSession::disconnect() calls it for the transport it closes. The
+   * callback runs just before each device is removed, so isConnected()
+   * still returns true for it inside the callback.
+   *
+   * @param transportID The transport.
+   */
   void removeByTransport(uint8_t transportID) {
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
       if (entries[i].active && entries[i].transportID == transportID) {
@@ -183,6 +328,12 @@ public:
     }
   }
 
+  /**
+   * @brief Removes every device, running the disconnected callback for each
+   *        just before removing it.
+   *
+   * OpxSession::disconnectAll() calls it.
+   */
   void clear() {
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
       if (entries[i].active && disconnectedCallback) {

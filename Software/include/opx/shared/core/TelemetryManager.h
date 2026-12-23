@@ -11,6 +11,30 @@
 #include "opx/shared/types/RobotData.h"
 #include "opx/shared/utils/Logger.h"
 
+/**
+ * @brief Used by OpxDevice and OpxSession to send the telemetry values you
+ *        register, such as sensor readings, when their trigger says so; you
+ *        don't normally create one.
+ *
+ * It keeps up to `MAX_TELEMETRY_SOURCES` sources (Config.h). Each has an ID
+ * from the manifest, a TriggerConfig (on a change beyond a threshold, at an
+ * interval, or only on request), its current value and the last value sent.
+ * update() stores a new value; send(), called regularly, publishes each
+ * enabled source whose trigger fires.
+ *
+ * Values are sent with CommunicationManager::dispatchTelemetry(), so
+ * through the default transport only, not to every transport. The result
+ * isn't checked: a value whose send failed still counts as sent.
+ *
+ * @par Threads
+ * It has no lock. OpxDevice calls send() from update() in `loop()`, and its
+ * telemetry functions run where you call them, normally `loop()` too.
+ * OpxSession calls send() on its processing thread, while registering,
+ * updating and the other telemetry functions run on your thread, with no
+ * lock between them.
+ *
+ * @keywords sensor readings, publish, threshold, interval
+ */
 class TelemetryManager {
 private:
   struct TelemetryEntry {
@@ -111,6 +135,12 @@ private:
   }
 
 public:
+  /**
+   * @brief Creates a manager with no sources.
+   *
+   * @param clock Clock for triggers and send times. Must not be nullptr.
+   * @param cm Used to send values; if nullptr, nothing is sent.
+   */
   TelemetryManager(IPlatformClock *clock, CommunicationManager *cm)
       : count(0), clock(clock), commManager(cm) {
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
@@ -120,6 +150,18 @@ public:
     }
   }
 
+  /**
+   * @brief Adds a telemetry source with a trigger.
+   *
+   * Its value starts empty. A source that was disabled, unregistered and is
+   * now registered again stays disabled.
+   *
+   * @param sourceID The source's ID.
+   * @param trigger When to send it; make it with a TriggerConfig factory
+   *        function.
+   * @return true if it was added; false, with a log, if the ID is already
+   *         registered or `MAX_TELEMETRY_SOURCES` sources are registered.
+   */
   bool registerSource(uint16_t sourceID, TriggerConfig trigger) {
     if (count >= MAX_TELEMETRY_SOURCES) {
       LOG(LogLevel::OP_ERROR, "Max telemetry sources reached");
@@ -145,6 +187,16 @@ public:
     return false;
   }
 
+  /**
+   * @brief Stores a new value for a source, to be sent when its trigger
+   *        fires.
+   *
+   * The value's type isn't checked. Logs a warning, and stores nothing, for
+   * an unregistered ID.
+   *
+   * @param sourceID The source's ID.
+   * @param value The new value.
+   */
   void update(uint16_t sourceID, const ValueSource &value) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -155,6 +207,13 @@ public:
     entries[idx].dirty = true;
   }
 
+  /**
+   * @brief Sends every enabled source whose trigger fires (see
+   *        TriggerConfig).
+   *
+   * ON_REQUEST sources are never sent here. Call it regularly
+   * (OpxDevice::update() and OpxSession's processing thread do).
+   */
   void send() {
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
       if (!entries[i].active)
@@ -167,6 +226,14 @@ public:
     }
   }
 
+  /**
+   * @brief Returns a source's current value.
+   *
+   * @param sourceID The source's ID.
+   * @return The value, empty until the first update(), or nullptr if the ID
+   *         isn't registered. It points into the manager and changes with
+   *         update().
+   */
   const Telemetry *get(uint16_t sourceID) const {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0)
@@ -174,6 +241,17 @@ public:
     return &entries[idx].current;
   }
 
+  /**
+   * @brief Sends a source's current value now, whatever its trigger, even
+   *        if it is disabled.
+   *
+   * It counts as a send for the trigger: an ON_CHANGE source then compares
+   * with this value, and a PERIODIC interval restarts.
+   *
+   * @param sourceID The source's ID.
+   * @return true if the ID is registered, whether or not the send worked;
+   *         false, with a warning, otherwise.
+   */
   bool sendOne(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -184,6 +262,10 @@ public:
     return true;
   }
 
+  /**
+   * @brief Sends every registered source now, whatever its trigger,
+   *        including disabled ones.
+   */
   void sendAll() {
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
       if (entries[i].active) {
@@ -192,6 +274,12 @@ public:
     }
   }
 
+  /**
+   * @brief Lets send() send a source again after disable().
+   *
+   * @param sourceID The source's ID.
+   * @return true if it is registered; false, with a warning, otherwise.
+   */
   bool enable(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -202,6 +290,16 @@ public:
     return true;
   }
 
+  /**
+   * @brief Replaces a source's trigger.
+   *
+   * Its interval timer restarts from 0, so a PERIODIC source is sent at the
+   * next send() once the clock has passed the interval.
+   *
+   * @param sourceID The source's ID.
+   * @param trigger The new trigger.
+   * @return true if it is registered; false, with a warning, otherwise.
+   */
   bool setTrigger(uint16_t sourceID, TriggerConfig trigger) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -214,6 +312,14 @@ public:
     return true;
   }
 
+  /**
+   * @brief Removes a source and forgets its values.
+   *
+   * Its enabled or disabled state is kept if the ID is registered again.
+   *
+   * @param sourceID The source's ID.
+   * @return true if it was registered; false, with a warning, otherwise.
+   */
   bool unregisterSource(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -230,6 +336,15 @@ public:
     return true;
   }
 
+  /**
+   * @brief Stops send() from sending a source; sendOne() and sendAll() still
+   *        send it.
+   *
+   * update() still stores its new values.
+   *
+   * @param sourceID The source's ID.
+   * @return true if it is registered; false, with a warning, otherwise.
+   */
   bool disable(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
     if (idx < 0) {
@@ -240,5 +355,10 @@ public:
     return true;
   }
 
+  /**
+   * @brief Returns how many sources are registered.
+   *
+   * @return From 0 to `MAX_TELEMETRY_SOURCES`.
+   */
   uint8_t registeredCount() const { return count; }
 };
