@@ -511,6 +511,8 @@ bool OpxDevice::attachSettingCallback(
 #ifndef OPX_PLATFORM_AVR
   return settingsManager->attachCallback(settingID, cb, context);
 #else
+  LOG(LogLevel::OP_WARNING, "OpxDevice: attachSettingCallback() isn't "
+                            "available on AVR; use onAnySettingChanged().");
   return false;
 #endif
 }

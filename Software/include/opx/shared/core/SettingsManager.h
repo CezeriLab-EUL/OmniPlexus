@@ -28,7 +28,8 @@
  *
  * When a received SET_SETTING_<name> command stores a value, the setting's
  * own change callback (not on AVR) and then the onAnySettingChanged()
- * callback run. update() runs no callbacks.
+ * callback run. update() runs no callbacks. A setting keeps the type it was
+ * registered with: values of another type are refused.
  *
  * @par Threads
  * It has no lock. OpxDevice runs handleCommand() and the callbacks in
@@ -72,6 +73,12 @@ private:
       }
     }
     return -1;
+  }
+
+  // True if `value` has the type the setting at `idx` was registered with.
+  // Its current value always has that type: nothing else is ever stored.
+  bool hasRegisteredType(int16_t idx, const ValueSource &value) const {
+    return value.getType() == entries[idx].current.getType();
   }
 
   void doDispatch(const SettingsData &setting, uint8_t transportID) const {
@@ -188,23 +195,30 @@ public:
   /**
    * @brief Sets a setting's value from your own code.
    *
-   * No change callbacks run. The value's type isn't checked: it replaces the
-   * setting's type too.
+   * No change callbacks run. The value must have the type the setting was
+   * registered with; otherwise nothing changes and a warning is logged.
    *
    * @param settingID The setting's ID.
    * @param value The new value.
    * @param broadcast true to also send the new value through every
    *        transport.
    * @return true if the value was stored and, with `broadcast`, every send
-   *         worked; false if the ID isn't registered (with a warning), or if
-   *         `broadcast` is set and a send failed or there is no
-   *         CommunicationManager (the value is stored anyway).
+   *         worked; false if the ID isn't registered or the value has the
+   *         wrong type (both with a warning), or if `broadcast` is set and a
+   *         send failed or there is no CommunicationManager (the value is
+   *         stored anyway).
    */
   bool update(uint16_t settingID, const ValueSource &value,
               bool broadcast = false) {
     const int16_t idx = findIndex(settingID);
     if (idx < 0) {
       LOG(LogLevel::OP_WARNING, "update: unregistered setting");
+      return false;
+    }
+
+    if (!hasRegisteredType(idx, value)) {
+      LOG(LogLevel::OP_WARNING,
+          "update: value type doesn't match the setting's type");
       return false;
     }
 
@@ -230,14 +244,16 @@ public:
    *   value back as confirmation, then runs the change callbacks, even if
    *   the value didn't change.
    *
-   * The new value's type isn't checked against the registered type; it is
-   * the type the manifest gives the SET_SETTING_ command.
+   * A SET_SETTING_ value whose type isn't the setting's registered type
+   * (the manifest gives the command a different type) is refused with a
+   * warning: nothing is stored or sent back, and no callback runs.
    *
    * @param cmd The command.
    * @param transportID The transport it came from; answers are sent there
    *        (ProtocolConstants::TRANSPORT_ID_DEFAULT: the default transport).
    * @return true if it was handled; false, with a warning, if it isn't a
-   *         settings command or the setting isn't registered.
+   *         settings command, the setting isn't registered, or a set
+   *         command's value has the wrong type.
    */
   bool handleCommand(const Command &cmd, uint8_t transportID) {
     const uint16_t cmdType = cmd.commandType;
@@ -275,6 +291,12 @@ public:
     if (isSettingGet) {
       doDispatch(entries[idx].current, transportID);
       return true;
+    }
+
+    if (!hasRegisteredType(idx, cmd.params[0])) {
+      LOG(LogLevel::OP_WARNING,
+          "handleCommand: value type doesn't match the setting's type");
+      return false;
     }
 
     static_cast<ValueSource &>(entries[idx].current) = cmd.params[0];
