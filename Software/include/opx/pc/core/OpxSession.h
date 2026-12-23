@@ -90,8 +90,32 @@ public:
 
   // ── Transport Teardown
   // ──────────────────────────────────────────────────────
+  /**
+   * @brief Closes and deletes the transport of a category and instance, and
+   *        forgets the devices found through it.
+   *
+   * It waits until the listener thread and any send have stopped using the
+   * transport. Closing the last transport also stops the listener and
+   * processing threads.
+   *
+   * Don't call it from the onTelemetry() or onSetting() handler: those run on
+   * the listener thread. There it does nothing and logs an error. The
+   * onCommand() and onResponse() handlers run on the processing thread; from
+   * there it works except for the last transport, because the processing
+   * thread can't wait for itself to stop.
+   *
+   * @param category The kind of transport.
+   * @param instance Which transport of that kind.
+   */
   void disconnect(OpxTransportCategory category, uint8_t instance = 0);
 
+  /**
+   * @brief Stops the listener and processing threads, then closes and
+   *        deletes every transport.
+   *
+   * Don't call it from any OmniPlexus handler: they run on those threads,
+   * and a thread can't wait for itself to stop.
+   */
   void disconnectAll();
 
   // ── Connection Status
@@ -247,6 +271,10 @@ private:
   void startThreads();
 
   void stopThreads();
+
+  // True if the caller is the listener thread, which holds listenMutex (not
+  // recursive) while it runs the telemetry and setting callbacks.
+  bool calledFromListener() const;
 
   // ── Heartbeat state
   // ───────────────────────────────────────────────────────────

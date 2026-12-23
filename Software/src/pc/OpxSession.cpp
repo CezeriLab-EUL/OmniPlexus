@@ -160,6 +160,11 @@ bool OpxSession::beginHttpServer(uint16_t port, uint8_t instance) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 void OpxSession::disconnect(OpxTransportCategory category, uint8_t instance) {
+  if (calledFromListener()) {
+    LOG(LogLevel::OP_ERROR, "OpxSession: disconnect() can't be called from a "
+                            "telemetry or setting callback.");
+    return;
+  }
   const uint8_t id = opxComposeSessionTransportID(category, instance);
   deviceRegistry.removeByTransport(id);
   removeTransport(id);
@@ -548,6 +553,13 @@ bool OpxSession::addTransport(ITransport *transport, uint8_t id) {
 }
 
 void OpxSession::removeTransport(uint8_t id) {
+  // The listener thread already holds listenMutex (not recursive), and the
+  // transport may be the one whose frame is being handled.
+  if (calledFromListener()) {
+    LOG(LogLevel::OP_ERROR,
+        "OpxSession: can't remove a transport from the listener thread.");
+    return;
+  }
   TransportSlot *slot = findSlot(id);
   if (slot == nullptr) {
     LOG(LogLevel::OP_WARNING,
@@ -560,10 +572,19 @@ void OpxSession::removeTransport(uint8_t id) {
   // transport we are about to delete.
   if (activeSlots == 1) {
     stopThreads();
+    tm.remove(id);
+    delete slot->transport;
+  } else {
+    // Other transports remain, so the threads keep running. Lock order:
+    // listenMutex, then sendMutex (as everywhere), so neither the listener
+    // nor a send can be using the transport while it is deleted.
+    listenMutex.lock();
+    sendMutex.lock();
+    tm.remove(id);
+    delete slot->transport;
+    sendMutex.unlock();
+    listenMutex.unlock();
   }
-
-  tm.remove(id);
-  delete slot->transport;
   slot->transport = nullptr;
   slot->active = false;
   activeSlots--;
@@ -630,6 +651,11 @@ void OpxSession::startThreads() {
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
   });
+}
+
+bool OpxSession::calledFromListener() const {
+  return listenerThread.joinable() &&
+         std::this_thread::get_id() == listenerThread.get_id();
 }
 
 void OpxSession::stopThreads() {

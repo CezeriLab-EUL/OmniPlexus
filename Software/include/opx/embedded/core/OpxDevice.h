@@ -100,7 +100,31 @@ public:
   bool addRawTransport(ITransport *transport, uint8_t id);
 
   // ── Transport Teardown ─────────────────────────────────────────────────────
+  /**
+   * @brief Closes and deletes the transport of a category and instance.
+   *
+   * It waits until the listen task and any send have stopped using the
+   * transport, so it is safe to call from `loop()` while they run. On ESP32,
+   * closing the last transport also stops the listen task.
+   *
+   * Don't call it from the onTelemetry() or onSetting() handler: those run
+   * while OmniPlexus is listening (on ESP32 on the listen task, on other
+   * boards inside update()). There it does nothing and logs an error. The
+   * other handlers (commands, responses, connection and device events) run
+   * after listening, so calling it from them is fine.
+   *
+   * @param category The kind of transport.
+   * @param instance Which transport of that kind.
+   */
   void end(OpxDeviceTransportCategory category, uint8_t instance = 0);
+  /**
+   * @brief Closes and deletes every transport, and stops the listen task.
+   *
+   * Like end(), don't call it from the onTelemetry() or onSetting() handler.
+   * Unlike end(), it doesn't check: on ESP32 it would wait forever for the
+   * listen task to stop, and elsewhere it would delete a transport that is
+   * still in use.
+   */
   void endAll();
 
   // ── Main Loop
@@ -343,6 +367,20 @@ private:
   void ensureListenedTo();
   void stopListenTask();
 #endif
+
+  // ── Listen-path detection
+  // ─────────────────────────────────────────────────────
+  // Set while update() itself runs cm->listen() (no listen task), so
+  // calledFromListen() also spots callbacks that listen runs on the loop task.
+#if OPX_TARGET_ESP32
+  TaskHandle_t updateListenTask = nullptr;
+#else
+  bool listeningInUpdate = false;
+#endif
+  // True if the caller is running inside cm->listen(): on the listen task,
+  // or in a callback of the listen that update() runs. listenMutex is held
+  // there and isn't recursive.
+  bool calledFromListen() const;
 
 #if OPX_CDNC_MASTER
   // ── CDnC master state

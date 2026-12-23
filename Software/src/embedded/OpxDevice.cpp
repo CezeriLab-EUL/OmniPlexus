@@ -153,6 +153,11 @@ bool OpxDevice::beginTcpClient(const char *host, uint16_t port,
 // ─────────────────────────────────────────────────────────────────────────────
 
 void OpxDevice::end(OpxDeviceTransportCategory category, uint8_t instance) {
+  if (calledFromListen()) {
+    LOG(LogLevel::OP_ERROR, "OpxDevice: end() can't be called from a "
+                            "telemetry or setting callback.");
+    return;
+  }
   removeTransport(opxComposeTransportID(category, instance));
 #ifdef OPX_TARGET_ESP32
   bool cdncStillActive = false;
@@ -219,7 +224,9 @@ void OpxDevice::update() {
 #ifdef OPX_TARGET_ESP32
   ensureListenedTo();
 #else
+  listeningInUpdate = true;
   cm->listen();
+  listeningInUpdate = false;
 #endif
 
   cm->processCommands();
@@ -711,13 +718,26 @@ bool OpxDevice::addTransport(ITransport *transport, uint8_t id,
 }
 
 void OpxDevice::removeTransport(uint8_t id) {
+  // The listen path already holds listenMutex (not recursive), and the
+  // transport may be the one whose frame is being handled.
+  if (calledFromListen()) {
+    LOG(LogLevel::OP_ERROR,
+        "OpxDevice: can't remove a transport from the listen path.");
+    return;
+  }
   TransportSlot *slot = findSlot(id);
   if (slot == nullptr) {
     LOG(LogLevel::OP_WARNING, "OpxDevice: end() called for inactive slot.");
     return;
   }
+  // Lock order: listenMutex, then sendMutex (as everywhere), so neither the
+  // listen task nor a send can be using the transport while it is deleted.
+  listenMutex.lock();
+  sendMutex.lock();
   tm.remove(id);
   delete slot->transport;
+  sendMutex.unlock();
+  listenMutex.unlock();
   slot->transport = nullptr;
   slot->active = false;
   activeSlotCount--;
@@ -726,10 +746,23 @@ void OpxDevice::removeTransport(uint8_t id) {
 #ifdef OPX_TARGET_ESP32
 void OpxDevice::ensureListenedTo() {
   // Listen task handles polling when running; otherwise poll manually.
-  if (listenTaskHandle == nullptr)
+  if (listenTaskHandle == nullptr) {
+    updateListenTask = xTaskGetCurrentTaskHandle();
     cm->listen();
+    updateListenTask = nullptr;
+  }
 }
 #endif
+
+bool OpxDevice::calledFromListen() const {
+#ifdef OPX_TARGET_ESP32
+  const TaskHandle_t current = xTaskGetCurrentTaskHandle();
+  return (listenTaskHandle != nullptr && current == listenTaskHandle) ||
+         (updateListenTask != nullptr && current == updateListenTask);
+#else
+  return listeningInUpdate;
+#endif
+}
 
 #ifdef OPX_TARGET_ESP32
 void OpxDevice::stopListenTask() {
