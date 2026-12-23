@@ -96,9 +96,8 @@ public:
   /// @param cmd The command, copied into the queue.
   void push(const PackedCommand &cmd) {
     lock();
-    if (count == CAPACITY) {
-      LOG(LogLevel::OP_WARNING,
-          "CommandQueue is full, dropping oldest command.");
+    const bool droppedOldest = (count == CAPACITY);
+    if (droppedOldest) {
       head = (head + 1) % CAPACITY;
       count--;
     }
@@ -106,6 +105,11 @@ public:
     tail = (tail + 1) % CAPACITY;
     count++;
     unlock();
+    // Logged after unlock(): never log inside the critical section.
+    if (droppedOldest) {
+      LOG(LogLevel::OP_WARNING,
+          "CommandQueue is full, dropping oldest command.");
+    }
   }
 
   /// @brief Removes the oldest command.

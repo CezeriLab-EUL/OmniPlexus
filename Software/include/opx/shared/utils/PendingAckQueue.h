@@ -102,9 +102,10 @@ public:
   bool push(const PendingAckEntry &entry) {
     lock();
     if (count == CAPACITY) {
+      unlock();
+      // Logged after unlock(): never log inside the critical section.
       LOG(LogLevel::OP_WARNING,
           "PendingAckQueue is full, cannot track command");
-      unlock();
       return false;
     }
     buffer[tail] = entry;

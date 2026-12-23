@@ -90,8 +90,9 @@ public:
   bool push(const CommandResponse &response, uint8_t sourceTransportID = 0) {
     lock();
     if (count == CAPACITY) {
-      LOG(LogLevel::OP_WARNING, "ResponseQueue is full, cannot track response");
       unlock();
+      // Logged after unlock(): never log inside the critical section.
+      LOG(LogLevel::OP_WARNING, "ResponseQueue is full, cannot track response");
       return false;
     }
     buffer[tail] = {response, sourceTransportID};

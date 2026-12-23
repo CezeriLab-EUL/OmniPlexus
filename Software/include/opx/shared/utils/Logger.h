@@ -31,9 +31,13 @@
  * (core 1) log. Logger takes no lock, so:
  * - the callback can run on several threads at the same time, and must be
  *   safe for that;
- * - the callback must return quickly and must not block or wait for a lock,
- *   because some messages are logged while OmniPlexus holds a critical
- *   section with interrupts off (for example the "queue is full" warnings);
+ * - the callback may block, for example on a serial port or a lock of its
+ *   own: OmniPlexus never logs inside a critical section (with interrupts
+ *   off), though it may log while holding one of its own mutexes, which
+ *   delays other OmniPlexus calls until the callback returns;
+ * - for the same reason, the callback must not call OmniPlexus's send or
+ *   listen functions (for example to send the message over a transport):
+ *   those locks aren't recursive, so that call would deadlock;
  * - install the callback once, before OmniPlexus starts, not while it runs.
  */
 #pragma once
