@@ -56,6 +56,11 @@ void OpxDevice::construct() {
 }
 
 OpxDevice::~OpxDevice() {
+  // A destructor can't refuse; leave a clue before the crash.
+  if (calledFromListen() || calledFromProcessing()) {
+    LOG(LogLevel::OP_ERROR, "OpxDevice: destroyed from one of its own "
+                            "callbacks; this isn't allowed and will crash.");
+  }
   endAll();
 #ifdef OPX_TARGET_ESP32
   if (listenTaskDoneSem) {
@@ -175,10 +180,18 @@ void OpxDevice::end(OpxDeviceTransportCategory category, uint8_t instance) {
 
 void OpxDevice::endAll() {
   // On the listen task, stopListenTask() would wait for itself forever; in a
-  // listen run by update(), the transport being read would be deleted.
+  // listen run by update(), the transport being read would be deleted. In a
+  // command or response handler, processCommands()/processResponses() would
+  // return into the deleted cm, and update() would go on using it.
   if (calledFromListen()) {
     LOG(LogLevel::OP_ERROR, "OpxDevice: endAll() can't be called from a "
                             "telemetry or setting callback.");
+    return;
+  }
+  if (calledFromProcessing()) {
+    LOG(LogLevel::OP_ERROR,
+        "OpxDevice: endAll() can't be called from a command or response "
+        "handler; set a flag and call endAll() from loop().");
     return;
   }
 
@@ -240,8 +253,10 @@ void OpxDevice::update() {
   listeningInUpdate = false;
 #endif
 
+  processingInUpdate = true;
   cm->processCommands();
   cm->processResponses();
+  processingInUpdate = false;
 
   if (telemetryManager)
     telemetryManager->send();
@@ -774,6 +789,8 @@ bool OpxDevice::calledFromListen() const {
   return listeningInUpdate;
 #endif
 }
+
+bool OpxDevice::calledFromProcessing() const { return processingInUpdate; }
 
 #ifdef OPX_TARGET_ESP32
 void OpxDevice::stopListenTask() {

@@ -87,6 +87,14 @@ public:
     OPX_CONFIG_CHECK();
     construct();
   }
+  /**
+   * @brief Closes every transport and stops the listen task, as endAll()
+   *        does.
+   *
+   * Don't delete the device from one of its own callbacks. OmniPlexus keeps
+   * using the freed memory afterwards (the listen task, or the update() call
+   * that ran the callback), and the program crashes. It logs an error first.
+   */
   ~OpxDevice();
   OpxDevice(const OpxDevice &) = delete;
   OpxDevice &operator=(const OpxDevice &) = delete;
@@ -130,10 +138,18 @@ public:
   /**
    * @brief Closes and deletes every transport, and stops the listen task.
    *
-   * Like end(), don't call it from the onTelemetry() or onSetting() handler:
-   * on ESP32 it would wait forever for the listen task to stop, and elsewhere
-   * it would delete a transport that is still in use. There it does nothing
-   * and logs an error.
+   * Don't call it from an OmniPlexus callback. It does nothing and logs an
+   * error when called from:
+   * - the onTelemetry() or onSetting() handler: on ESP32 it would wait
+   *   forever for the listen task to stop, and elsewhere it would delete a
+   *   transport that is still in use;
+   * - the onCommand() or onResponse() handler, the onDiscover(),
+   *   onAnnounce(), onHeartbeat() or onHeartbeatAck() hook, the
+   *   onDeviceConnected() callback, or a setting callback
+   *   (attachSettingCallback(), onAnySettingChanged()) run by a received
+   *   command: update() is still using what it would delete.
+   *
+   * Instead, set a flag in the callback and call endAll() from `loop()`.
    */
   void endAll();
 
@@ -391,6 +407,12 @@ private:
   // or in a callback of the listen that update() runs. listenMutex is held
   // there and isn't recursive.
   bool calledFromListen() const;
+  // Set while update() runs cm->processCommands() and processResponses(),
+  // whose handlers endAll() must not run from (it deletes cm).
+  bool processingInUpdate = false;
+  // True if the caller is a handler run by update()'s command or response
+  // processing.
+  bool calledFromProcessing() const;
 
   // The constructor's work, compiled with OmniPlexus's own values.
   void construct();

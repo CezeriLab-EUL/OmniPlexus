@@ -74,6 +74,13 @@ public:
     construct();
   }
 
+  /**
+   * @brief Stops the threads and closes every transport, as disconnectAll()
+   *        does.
+   *
+   * Don't delete the session from one of its own callbacks: its threads
+   * can't be joined from there, so the program stops (std::terminate).
+   */
   ~OpxSession();
 
   OpxSession(const OpxSession &) = delete;
