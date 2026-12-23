@@ -374,20 +374,21 @@ private:
       return false;
     }
 
-    const uint8_t resolvedID = resolveTransportID(transportID);
-    if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
-      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
-      return false;
-    }
-
     const SerializedData frame = encoder->serializeTelemetry(value);
     if (frame.size == 0) {
       LOG(LogLevel::OP_ERROR, "Failed to serialize telemetry");
       return false;
     }
 
+    // Like dispatchCommandToAll(): no default transport to pick.
     if (toAll) {
       return transportManager->sendToAll(frame);
+    }
+
+    const uint8_t resolvedID = resolveTransportID(transportID);
+    if (resolvedID == ProtocolConstants::TRANSPORT_ID_DEFAULT) {
+      LOG(LogLevel::OP_ERROR, "No active transport to dispatch to");
+      return false;
     }
 
     return transportManager->send(frame, resolvedID);
@@ -602,8 +603,8 @@ public:
    * It is sent through every transport even if one of them fails.
    *
    * @param value The value.
-   * @return true if every send succeeded; false if it couldn't be encoded,
-   *         no transport is registered, or any send failed.
+   * @return true if every send succeeded, including when no transport is
+   *         registered; false if it couldn't be encoded or any send failed.
    */
   bool dispatchTelemetryToAll(const Telemetry &value) {
     MutexGuard guard(sendMutex);
