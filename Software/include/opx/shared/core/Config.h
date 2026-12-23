@@ -47,7 +47,8 @@
  *
  * @par Capacities
  * OmniPlexus allocates no memory while running, so these fixed sizes are set
- * at build time. Each must be between 1 and 255.
+ * at build time. Each must be between 1 and 255; anything else stops the
+ * build with an error.
  *
  * Defaults are given as constrained / other targets.
  *
@@ -268,6 +269,24 @@
 #define LOGGING_ENABLED 1
 #define DEBUG_ENABLED 1
 #endif
+#endif
+
+// Each capacity is used as a uint8_t count and array size.
+#ifdef __cplusplus
+static_assert(MAX_TRANSPORTS >= 1 && MAX_TRANSPORTS <= 255,
+              "MAX_TRANSPORTS must be between 1 and 255");
+static_assert(MAX_FORWARDING_PAIRS >= 1 && MAX_FORWARDING_PAIRS <= 255,
+              "MAX_FORWARDING_PAIRS must be between 1 and 255");
+static_assert(COMMAND_QUEUE_CAPACITY >= 1 && COMMAND_QUEUE_CAPACITY <= 255,
+              "COMMAND_QUEUE_CAPACITY must be between 1 and 255");
+static_assert(PENDING_ACK_CAPACITY >= 1 && PENDING_ACK_CAPACITY <= 255,
+              "PENDING_ACK_CAPACITY must be between 1 and 255");
+static_assert(MAX_TELEMETRY_SOURCES >= 1 && MAX_TELEMETRY_SOURCES <= 255,
+              "MAX_TELEMETRY_SOURCES must be between 1 and 255");
+static_assert(MAX_SETTINGS >= 1 && MAX_SETTINGS <= 255,
+              "MAX_SETTINGS must be between 1 and 255");
+static_assert(MAX_DISCOVERED_DEVICES >= 1 && MAX_DISCOVERED_DEVICES <= 255,
+              "MAX_DISCOVERED_DEVICES must be between 1 and 255");
 #endif
 
 // Link-time configuration check. OPX_CONFIG_CHECK names a function after the

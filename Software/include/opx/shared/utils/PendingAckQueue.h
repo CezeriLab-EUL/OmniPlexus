@@ -41,8 +41,9 @@ struct PendingAckEntry {
  * different threads or cores at once: each takes the queue's own lock, held
  * only for the call. The lock is a `std::mutex` on PC, a FreeRTOS critical
  * section (spinlock) on ESP32, and interrupts briefly switched off on other
- * microcontrollers. isEmpty(), isFull() and size() read without the lock, so
- * their answer may be out of date by the time you act on it.
+ * microcontrollers. isEmpty(), isFull() and size() take the lock too, but
+ * another thread can change the queue right after, so their answer may be
+ * out of date by the time you act on it.
  *
  * @keywords ACK, sequence number, in flight, unacknowledged, requiresAck
  */
@@ -57,26 +58,27 @@ private:
   uint8_t tail = 0;
   uint8_t count = 0;
 
+// const and mutable so the const size queries can lock too.
 #ifdef OPX_FRAMEWORK_ARDUINO
 #if OPX_HAS_FREERTOS
-  portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
-  void lock() { taskENTER_CRITICAL(&mux); }
-  void unlock() { taskEXIT_CRITICAL(&mux); }
+  mutable portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+  void lock() const { taskENTER_CRITICAL(&mux); }
+  void unlock() const { taskEXIT_CRITICAL(&mux); }
 #elif OPX_TARGET_AVR
-  uint8_t savedSREG = 0;
-  void lock() {
+  mutable uint8_t savedSREG = 0;
+  void lock() const {
     savedSREG = SREG;
     cli();
   }
-  void unlock() { SREG = savedSREG; }
+  void unlock() const { SREG = savedSREG; }
 #else
-  void lock() { noInterrupts(); }
-  void unlock() { interrupts(); }
+  void lock() const { noInterrupts(); }
+  void unlock() const { interrupts(); }
 #endif
 #else
-  std::mutex mtx;
-  void lock() { mtx.lock(); }
-  void unlock() { mtx.unlock(); }
+  mutable std::mutex mtx;
+  void lock() const { mtx.lock(); }
+  void unlock() const { mtx.unlock(); }
 #endif
 
   // Removes the entry i places after head; the others keep their order.
@@ -166,13 +168,28 @@ public:
 
   /// @brief Returns whether no command is waiting for its acknowledgement.
   /// @return true if it is empty.
-  bool isEmpty() const { return count == 0; }
+  bool isEmpty() const {
+    lock();
+    const bool empty = (count == 0);
+    unlock();
+    return empty;
+  }
   /// @brief Returns how many commands are waiting for their acknowledgement.
   /// @return The number of entries, from 0 to CAPACITY.
-  uint8_t size() const { return count; }
+  uint8_t size() const {
+    lock();
+    const uint8_t n = count;
+    unlock();
+    return n;
+  }
   /// @brief Returns whether the queue holds CAPACITY entries.
   /// @return true if the next push() will be refused.
-  bool isFull() const { return count == CAPACITY; }
+  bool isFull() const {
+    lock();
+    const bool full = (count == CAPACITY);
+    unlock();
+    return full;
+  }
 
   /// @brief Stops tracking every command.
   void clear() {

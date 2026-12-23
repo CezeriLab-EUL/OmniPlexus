@@ -119,14 +119,19 @@ public:
   /**
    * @brief Registers a transport under an ID.
    *
-   * @param transport The transport; must not be nullptr. It isn't copied or
-   *        owned, so it must outlive its registration.
+   * @param transport The transport. It isn't copied or owned, so it must
+   *        outlive its registration.
    * @param id The ID to send through it with, and to tag its frames with.
    * @return true if it was added; false, with an error logged, if
-   *         `MAX_TRANSPORTS` transports are already registered or `id` is in
-   *         use.
+   *         `transport` is nullptr, `MAX_TRANSPORTS` transports are already
+   *         registered, or `id` is in use.
    */
   bool add(ITransport *transport, uint8_t id) {
+    if (transport == nullptr) {
+      LOG(LogLevel::OP_ERROR, "TransportManager: transport is null");
+      return false;
+    }
+
     if (count >= MAX_TRANSPORTS) {
       LOG(LogLevel::OP_ERROR, "TransportManager: max transports reached");
       return false;
