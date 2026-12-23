@@ -62,7 +62,17 @@ public:
       std::function<void(const Command &cmd, uint8_t sourceTransportID)>;
 
   // ── Construction / Destruction ─────────────────────────────────────────────
-  OpxSession();
+  /**
+   * @brief Creates a session with no transports.
+   *
+   * Fails to link if this file was built with different Config.h values from
+   * OmniPlexus itself; see "Detecting a mismatch" in Config.h.
+   */
+  OpxSession() {
+    // Inline, so it is compiled with the caller's Config.h values.
+    OPX_CONFIG_CHECK();
+    construct();
+  }
 
   ~OpxSession();
 
@@ -275,6 +285,9 @@ private:
   // True if the caller is the listener thread, which holds listenMutex (not
   // recursive) while it runs the telemetry and setting callbacks.
   bool calledFromListener() const;
+
+  // The constructor's work, compiled with OmniPlexus's own values.
+  void construct();
 
   // ── Heartbeat state
   // ───────────────────────────────────────────────────────────

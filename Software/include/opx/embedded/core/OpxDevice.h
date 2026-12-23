@@ -76,7 +76,17 @@ public:
   using ConnectionLostHandler = void (*)();
 
   // ── Construction / Destruction ─────────────────────────────────────────────
-  OpxDevice();
+  /**
+   * @brief Creates a device with no transports.
+   *
+   * Fails to link if this file was built with different Config.h values from
+   * OmniPlexus itself; see "Detecting a mismatch" in Config.h.
+   */
+  OpxDevice() {
+    // Inline, so it is compiled with the caller's Config.h values.
+    OPX_CONFIG_CHECK();
+    construct();
+  }
   ~OpxDevice();
   OpxDevice(const OpxDevice &) = delete;
   OpxDevice &operator=(const OpxDevice &) = delete;
@@ -381,6 +391,9 @@ private:
   // or in a callback of the listen that update() runs. listenMutex is held
   // there and isn't recursive.
   bool calledFromListen() const;
+
+  // The constructor's work, compiled with OmniPlexus's own values.
+  void construct();
 
 #if OPX_CDNC_MASTER
   // ── CDnC master state

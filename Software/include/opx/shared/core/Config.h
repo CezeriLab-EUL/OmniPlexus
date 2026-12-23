@@ -4,7 +4,8 @@
  *        fixed capacities.
  *
  * Every OmniPlexus header includes this file. Its macros don't appear in this
- * reference, so they are all described here.
+ * reference, so they are all described here. It also declares the function
+ * used to detect a configuration mismatch (see "Detecting a mismatch").
  *
  * @par Target detection
  * These macros are set from the compiler's own defines; never define them
@@ -108,6 +109,25 @@
  * A `#define` in your sketch or source file before including OmniPlexus is
  * not enough: it reaches only that file. In particular, the Arduino build
  * compiles library files without the sketch's defines.
+ *
+ * Values must be plain integer literals, such as `6` or `2000`, not
+ * expressions such as `(2 * 1000)`.
+ *
+ * @par Detecting a mismatch
+ * If a file that creates an OpxDevice or OpxSession was built with different
+ * values from OmniPlexus's own files, the program fails to link, with an
+ * error such as:
+ * @code{.unparsed}
+ * undefined reference to `opx_config_T6_F4_Q8_A8_S16_V16_D4_L1_W1000'
+ * @endcode
+ * The name lists the values your file saw, in this order: `MAX_TRANSPORTS`,
+ * `MAX_FORWARDING_PAIRS`, `COMMAND_QUEUE_CAPACITY`, `PENDING_ACK_CAPACITY`,
+ * `MAX_SETTINGS`, `MAX_TELEMETRY_SOURCES`, `MAX_DISCOVERED_DEVICES`,
+ * `LOGGING_ENABLED`, `ACK_TIMEOUT_MS`. Compare it with the values
+ * OmniPlexus was built with (the defaults above unless you changed them),
+ * and set the differing ones as compiler flags as described above, so that
+ * both builds see them; for an installed OmniPlexus, rebuild it with the
+ * same flags. The CDnC options aren't checked.
  */
 #pragma once
 
@@ -249,3 +269,27 @@
 #define DEBUG_ENABLED 1
 #endif
 #endif
+
+// Link-time configuration check. OPX_CONFIG_CHECK names a function after the
+// values above, e.g. opx_config_T4_F4_Q8_A8_S16_V16_D4_L1_W1000 (Transports,
+// Forwarding pairs, command Queue, pending Acks, Settings, telemetry
+// sources/Values, Devices, Logging, ACK Wait). OmniPlexus's facade .cpp files
+// define it with the values they were built with; the OpxDevice and
+// OpxSession constructors, inline so they compile with the user's values,
+// call it. If the two differ, the program doesn't link. The extra
+// OPX_CONFIG_NAME step makes the values, not the macro names, get pasted.
+#define OPX_CONFIG_NAME_(t, f, q, a, s, v, d, l, w)                            \
+  opx_config_T##t##_F##f##_Q##q##_A##a##_S##s##_V##v##_D##d##_L##l##_W##w
+#define OPX_CONFIG_NAME(t, f, q, a, s, v, d, l, w)                             \
+  OPX_CONFIG_NAME_(t, f, q, a, s, v, d, l, w)
+#define OPX_CONFIG_CHECK                                                       \
+  OPX_CONFIG_NAME(MAX_TRANSPORTS, MAX_FORWARDING_PAIRS,                        \
+                  COMMAND_QUEUE_CAPACITY, PENDING_ACK_CAPACITY, MAX_SETTINGS,  \
+                  MAX_TELEMETRY_SOURCES, MAX_DISCOVERED_DEVICES,               \
+                  LOGGING_ENABLED, ACK_TIMEOUT_MS)
+
+/// @cond
+#ifdef __cplusplus
+extern "C" void OPX_CONFIG_CHECK(void);
+#endif
+/// @endcond

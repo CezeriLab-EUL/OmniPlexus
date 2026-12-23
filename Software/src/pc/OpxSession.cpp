@@ -22,7 +22,11 @@
 // Construction / Destruction
 // ─────────────────────────────────────────────────────────────────────────────
 
-OpxSession::OpxSession() {
+// Named after the Config.h values this file is built with; the inline
+// OpxSession constructor calls the one named after the caller's values.
+extern "C" void OPX_CONFIG_CHECK(void) {}
+
+void OpxSession::construct() {
   for (uint8_t i = 0; i < MAX_TRANSPORTS; i++) {
     slots[i].active = false;
     slots[i].transport = nullptr;
