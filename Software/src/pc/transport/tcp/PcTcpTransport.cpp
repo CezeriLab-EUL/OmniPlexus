@@ -35,6 +35,12 @@ struct PcTcpTransport::Impl {
   std::unique_ptr<boost::asio::ip::tcp::acceptor> acceptor;
 
   std::thread acceptThread;
+  // Set by the destructor; the accept thread checks it between polls. While
+  // the thread runs, only it uses the acceptor (Asio objects aren't safe to
+  // share between threads).
+  std::atomic<bool> stopAccepting{false};
+  // How long the accept thread sleeps when no connection is waiting.
+  static constexpr std::chrono::milliseconds ACCEPT_POLL_INTERVAL{20};
   mutable std::mutex socketMutex;
   // Set when `socket` is replaced by a new connection, so bytesAvailable()
   // can drop a frame half-received from the old one. Guarded by socketMutex.
@@ -109,27 +115,46 @@ struct PcTcpTransport::Impl {
   }
 
   // The thread captures this Impl, not the outer PcTcpTransport.
+  // The acceptor is non-blocking, so accept() returns at once and the loop
+  // can see stopAccepting: closing the acceptor from another thread doesn't
+  // wake a blocked accept() on Linux. enable_connection_aborted is on because
+  // without it Asio handles a client that gave up before being accepted by
+  // waiting, with no timeout, for the next connection, so the loop would
+  // never see stopAccepting.
   void startAcceptLoop() {
     acceptThread = std::thread([this]() {
-      while (true) {
-        try {
-          boost::asio::ip::tcp::socket newSocket(ioContext);
-          acceptor->accept(newSocket);
-          {
-            std::lock_guard<std::mutex> lock(socketMutex);
-            if (socket.is_open()) {
-              boost::system::error_code ec;
-              socket.close(ec);
-            }
-            socket = std::move(newSocket);
-            newConnection = true;
-            clientConnected = true;
-          }
-          LOG(LogLevel::OP_INFO, "TCP SERVER: client connected");
-        } catch (const std::exception &e) {
-          // Acceptor was closed (destructor called) — exit cleanly
+      while (!stopAccepting) {
+        boost::asio::ip::tcp::socket newSocket(ioContext);
+        boost::system::error_code ec;
+        acceptor->accept(newSocket, ec);
+        if (ec == boost::asio::error::would_block ||
+            ec == boost::asio::error::try_again) {
+          std::this_thread::sleep_for(ACCEPT_POLL_INTERVAL);
+          continue;
+        }
+        if (ec == boost::asio::error::connection_aborted ||
+            ec == boost::asio::error::connection_reset ||
+            ec == boost::system::errc::protocol_error) {
+          LOG(LogLevel::OP_DEBUG,
+              "TCP SERVER: a client gave up before it was accepted");
+          continue;
+        }
+        if (ec) {
+          LOG(LogLevel::OP_ERROR,
+              "TCP SERVER: accept failed, no longer accepting connections");
           break;
         }
+        {
+          std::lock_guard<std::mutex> lock(socketMutex);
+          if (socket.is_open()) {
+            boost::system::error_code closeEc;
+            socket.close(closeEc);
+          }
+          socket = std::move(newSocket);
+          newConnection = true;
+          clientConnected = true;
+        }
+        LOG(LogLevel::OP_INFO, "TCP SERVER: client connected");
       }
     });
   }
@@ -140,6 +165,9 @@ PcTcpTransport::PcTcpTransport(uint16_t port)
   boost::asio::ip::tcp::endpoint endpoint(boost::asio::ip::tcp::v4(), port);
   impl->acceptor = std::make_unique<boost::asio::ip::tcp::acceptor>(
       impl->ioContext, endpoint);
+  impl->acceptor->non_blocking(true);
+  impl->acceptor->set_option(
+      boost::asio::socket_base::enable_connection_aborted(true));
   LOG(LogLevel::OP_INFO, "TCP SERVER: listening for connections");
   impl->startAcceptLoop();
 }
@@ -158,6 +186,14 @@ PcTcpTransport::PcTcpTransport(const char *host, uint16_t port,
 }
 
 PcTcpTransport::~PcTcpTransport() {
+  if (impl->acceptor) {
+    // Stop the accept thread first, so it can't install a new connection
+    // after the client socket is closed; only then is the acceptor ours.
+    impl->stopAccepting = true;
+    if (impl->acceptThread.joinable()) {
+      impl->acceptThread.join();
+    }
+  }
   impl->clientConnected = false;
   {
     std::lock_guard<std::mutex> lock(impl->socketMutex);
@@ -168,10 +204,7 @@ PcTcpTransport::~PcTcpTransport() {
   }
   if (impl->acceptor) {
     boost::system::error_code ec;
-    impl->acceptor->close(ec); // causes accept() to throw, exiting the thread
-    if (impl->acceptThread.joinable()) {
-      impl->acceptThread.join();
-    }
+    impl->acceptor->close(ec);
     impl->acceptor.reset();
   }
 }

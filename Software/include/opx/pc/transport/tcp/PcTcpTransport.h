@@ -55,10 +55,12 @@ public:
   /**
    * @brief Creates a server that listens on all IPv4 interfaces.
    *
-   * Starts a background thread that accepts incoming connections.
+   * Starts a background thread that accepts incoming connections. It checks
+   * for a new connection about every 20 ms.
    *
    * @param port TCP port to listen on.
-   * @throws boost::system::system_error if the port cannot be bound.
+   * @throws boost::system::system_error if the port cannot be bound or set
+   *         up for listening.
    */
   explicit PcTcpTransport(uint16_t port);
 
@@ -80,6 +82,9 @@ public:
 
   /**
    * @brief Closes the connection and, in server role, stops listening.
+   *
+   * In server role it waits for the accept thread to stop, which takes up
+   * to about 20 ms.
    */
   ~PcTcpTransport() override;
 
