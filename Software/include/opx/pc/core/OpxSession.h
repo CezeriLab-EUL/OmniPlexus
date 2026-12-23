@@ -169,6 +169,14 @@ public:
   void onDeviceDisconnected(DeviceRegistry::DeviceDisconnectedCallback cb,
                             void *context = nullptr);
   bool isDeviceConnected(uint8_t typeShift) const;
+  /**
+   * @brief Returns the transport a connected device was last announced on.
+   *
+   * @param typeShift The device's type number.
+   * @return The transport ID, or ProtocolConstants::TRANSPORT_ID_NONE if the
+   *         device isn't connected. No transport has that ID, so a send to it
+   *         fails.
+   */
   uint8_t transportIDFor(uint8_t typeShift) const;
   void setTypeShift(uint8_t typeShift);
   void announce();

@@ -123,12 +123,21 @@ public:
    *        outlive its registration.
    * @param id The ID to send through it with, and to tag its frames with.
    * @return true if it was added; false, with an error logged, if
-   *         `transport` is nullptr, `MAX_TRANSPORTS` transports are already
-   *         registered, or `id` is in use.
+   *         `transport` is nullptr, `id` is
+   *         ProtocolConstants::TRANSPORT_ID_DEFAULT or
+   *         ProtocolConstants::TRANSPORT_ID_NONE, `MAX_TRANSPORTS` transports
+   *         are already registered, or `id` is in use.
    */
   bool add(ITransport *transport, uint8_t id) {
     if (transport == nullptr) {
       LOG(LogLevel::OP_ERROR, "TransportManager: transport is null");
+      return false;
+    }
+
+    // Reserved: they mean "pick one" and "none" to the send functions.
+    if (id == ProtocolConstants::TRANSPORT_ID_DEFAULT ||
+        id == ProtocolConstants::TRANSPORT_ID_NONE) {
+      LOG(LogLevel::OP_ERROR, "TransportManager: transport ID is reserved");
       return false;
     }
 

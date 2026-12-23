@@ -4,6 +4,7 @@
 
 #pragma once
 
+#include "opx/shared/constants/ProtocolConstants.h"
 #include "opx/shared/core/Config.h"
 #include "opx/shared/core/platform.h" // IWYU pragma: keep
 #include "opx/shared/interfaces/IPlatformClock.h"
@@ -32,7 +33,8 @@
  * checkTimeouts(), and the commands it processes call handleAnnounce() and
  * markAlive(). OpxSession calls those on its processing thread, while
  * isConnected(), transportIDFor(), the callback setters and disconnect()
- * (removeByTransport()) run on your thread.
+ * (removeByTransport()) run on your thread. OpxDevice::end() and endAll()
+ * call removeByTransport() and clear() from where you call them.
  *
  * @keywords discovery, announce, heartbeat, peer, timeout
  */
@@ -272,8 +274,7 @@ public:
    * @brief Returns whether a device is connected.
    *
    * Inside the disconnected callback it already returns false for the
-   * device being removed, except when removeByTransport() or clear() removes
-   * it: then it still returns true.
+   * device being removed.
    *
    * @param typeShift The device's type number.
    * @return true from the device's announcement until it is removed.
@@ -286,15 +287,14 @@ public:
    * @brief Returns the transport a connected device was last announced on.
    *
    * @param typeShift The device's type number.
-   * @return The transport ID, or 0xFF if the device isn't connected. 0xFF
-   *         is also ProtocolConstants::TRANSPORT_ID_DEFAULT, so passing it
-   *         to a send function sends through the default transport instead
-   *         of failing; check isConnected() first.
+   * @return The transport ID, or ProtocolConstants::TRANSPORT_ID_NONE if
+   *         the device isn't connected. No transport has that ID, so a send
+   *         to it fails.
    */
   uint8_t transportIDFor(uint8_t typeShift) const {
     const int16_t idx = findIndex(typeShift);
     if (idx < 0)
-      return 0xFF;
+      return ProtocolConstants::TRANSPORT_ID_NONE;
     return entries[idx].transportID;
   }
 
@@ -309,39 +309,48 @@ public:
    * @brief Removes every device last announced on a transport, running the
    *        disconnected callback for each.
    *
-   * OpxSession::disconnect() calls it for the transport it closes. The
-   * callback runs just before each device is removed, so isConnected()
-   * still returns true for it inside the callback.
+   * OpxDevice::end() and OpxSession::disconnect() call it for the transport
+   * they close. Each device is removed before its callback runs, as in
+   * checkTimeouts().
    *
    * @param transportID The transport.
    */
   void removeByTransport(uint8_t transportID) {
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
       if (entries[i].active && entries[i].transportID == transportID) {
+        const uint8_t typeShift = entries[i].typeShift;
+        entries[i].active = false;
+        entries[i].typeShift = 0;
+        entries[i].transportID = 0;
+        count--;
         if (disconnectedCallback) {
-          disconnectedCallback(entries[i].typeShift, transportID,
+          disconnectedCallback(typeShift, transportID,
                                disconnectedCallbackContext);
         }
-        entries[i].active = false;
-        count--;
       }
     }
   }
 
   /**
    * @brief Removes every device, running the disconnected callback for each
-   *        just before removing it.
+   *        after removing it.
    *
-   * OpxSession::disconnectAll() calls it.
+   * OpxDevice::endAll() and OpxSession::disconnectAll() call it.
    */
   void clear() {
     for (uint8_t i = 0; i < MAX_DISCOVERED_DEVICES; i++) {
-      if (entries[i].active && disconnectedCallback) {
-        disconnectedCallback(entries[i].typeShift, entries[i].transportID,
+      if (!entries[i].active)
+        continue;
+      const uint8_t typeShift = entries[i].typeShift;
+      const uint8_t transportID = entries[i].transportID;
+      entries[i].active = false;
+      entries[i].typeShift = 0;
+      entries[i].transportID = 0;
+      count--;
+      if (disconnectedCallback) {
+        disconnectedCallback(typeShift, transportID,
                              disconnectedCallbackContext);
       }
-      entries[i].active = false;
     }
-    count = 0;
   }
 };

@@ -75,6 +75,10 @@ constexpr uint8_t STRING_SENTINEL = 0xFF;
 /// came from, else the first active one).
 static constexpr uint8_t TRANSPORT_ID_DEFAULT = 0xFF;
 
+/// "No transport", for example for a device that isn't connected. No
+/// transport can be registered with it, so a send to it fails.
+static constexpr uint8_t TRANSPORT_ID_NONE = 0xFE;
+
 /// @brief Kinds of frame, stored in the top 3 bits of the header byte.
 enum class FrameType : uint8_t {
   COMMAND = 0x00,   ///< A command for a device to run.

@@ -167,7 +167,10 @@ void OpxDevice::end(OpxDeviceTransportCategory category, uint8_t instance) {
                             "telemetry or setting callback.");
     return;
   }
-  removeTransport(opxComposeTransportID(category, instance));
+  const uint8_t id = opxComposeTransportID(category, instance);
+  // Like OpxSession::disconnect(): forget the transport's devices first.
+  deviceRegistry.removeByTransport(id);
+  removeTransport(id);
 #ifdef OPX_TARGET_ESP32
   bool cdncStillActive = false;
 #if OPX_CDNC_MASTER
@@ -234,6 +237,7 @@ void OpxDevice::endAll() {
   telemetryManager = nullptr;
   delete cm;
   cm = nullptr;
+  deviceRegistry.clear();
 }
 
 // endCDnC() is defined inline in OpxDevice.h
