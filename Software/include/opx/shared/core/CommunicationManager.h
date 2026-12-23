@@ -849,7 +849,7 @@ public:
    * @return The number of queued commands, from 0 to
    *         `COMMAND_QUEUE_CAPACITY` (Config.h).
    */
-  uint8_t pendingCount() const { return queue.size(); }
+  uint8_t queuedCommandCount() const { return queue.size(); }
 
   /**
    * @brief Discards the received commands waiting for processCommands().
