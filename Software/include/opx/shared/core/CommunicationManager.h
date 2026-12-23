@@ -31,17 +31,18 @@
  * transports; it owns neither.
  *
  * @par How received frames flow
- * listen() polls every transport. Each complete frame is checked first: an
- * empty frame, an invalid frame type, or a command whose size doesn't match
- * its command type is dropped with a log. The forward callback then sees
- * the frame, and then:
+ * listen() polls every transport. Each complete frame is checked and decoded
+ * first. It is dropped with a log if it is empty, has an invalid frame type
+ * or doesn't decode, if it is a command whose size doesn't match its command
+ * type, or if it is a response with the local TIMEOUT status. The forward
+ * callback then sees the frame, and then:
  * - a command is queued; processCommands() unpacks it and calls the command
  *   callback;
  * - a response is matched with the command waiting for it (see
  *   onResponseReceived()) and queued; processResponses() calls the response
  *   callback;
- * - telemetry and settings are decoded and passed to their callbacks at
- *   once, inside listen().
+ * - telemetry and settings are passed to their callbacks at once, inside
+ *   listen().
  *
  * @par Threads and locks
  * The constructor takes two optional locks: listen() holds the listen lock,
@@ -103,7 +104,8 @@ public:
   using SettingCallback = void (*)(const SettingsData &setting,
                                    uint8_t sourceTransportID, void *context);
   /// Called inside listen(), with the listen lock held, for every received
-  /// frame that passes the checks, before it is handled. `frame` holds the
+  /// frame that passes the checks and decodes (see "How received frames
+  /// flow" in the class description), before it is handled. `frame` holds the
   /// frame as received and the ID of the transport it came from; `context`
   /// is the pointer given to onForwardFrame(). OpxDevice uses it to pass
   /// frames on to other transports.
@@ -196,9 +198,9 @@ private:
       return;
     }
 
-    // Frames with an invalid type, and COMMAND frames that fail their checks,
-    // are dropped before forwarding, so they are neither handled here nor
-    // passed on to another transport. Other frames are forwarded as received.
+    // Every frame is checked, and decoded once, before forwarding: a frame
+    // that fails is neither handled here nor passed on to another transport.
+    // Frames that pass are forwarded as received.
     if (!ProtocolConstants::isValidFrameType(frame.data[0])) {
       LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
       return;
@@ -208,6 +210,9 @@ private:
         ProtocolConstants::decodeType(frame.data[0]);
 
     PackedCommand packed;
+    CommandResponse response;
+    Telemetry telemetry;
+    SettingsData setting;
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
       if (!encoder->extractCommandPayload(frame, packed.bytes,
                                           sizeof(packed.bytes), packed.size,
@@ -220,63 +225,64 @@ private:
             "Command frame size doesn't match its command type, discarding");
         return;
       }
+    } else if (frameType == ProtocolConstants::FrameType::RESPONSE) {
+      if (!encoder->deserializeResponse(frame, response)) {
+        LOG(LogLevel::OP_ERROR, "Failed to deserialize response");
+        return;
+      }
+      if (response.status == ProtocolConstants::ResponseStatus::TIMEOUT) {
+        // TIMEOUT is reported locally only; a peer must never send it.
+        LOG(LogLevel::OP_WARNING,
+            "Received response with the local TIMEOUT status, discarding");
+        return;
+      }
+    } else if (frameType == ProtocolConstants::FrameType::TELEMETRY) {
+      if (!encoder->deserializeTelemetry(frame, telemetry)) {
+        LOG(LogLevel::OP_ERROR, "Failed to deserialize telemetry");
+        return;
+      }
+    } else if (frameType == ProtocolConstants::FrameType::SETTING) {
+      if (!encoder->deserializeSetting(frame, setting)) {
+        LOG(LogLevel::OP_ERROR, "Failed to deserialize setting");
+        return;
+      }
+    } else {
+      LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
+      return;
     }
 
     if (forwardCallback) {
       forwardCallback(tagged, forwardCallbackContext);
     }
 
+    // Everything below was decoded and checked above.
     if (frameType == ProtocolConstants::FrameType::COMMAND) {
-      // Already extracted and checked above.
       packed.sourceTransportID = tagged.transportID;
       queue.push(packed);
     } else if (frameType == ProtocolConstants::FrameType::RESPONSE) {
-      CommandResponse response;
-      if (encoder->deserializeResponse(frame, response)) {
-        if (response.status == ProtocolConstants::ResponseStatus::TIMEOUT) {
-          // TIMEOUT is reported locally only; a peer must never send it.
-          LOG(LogLevel::OP_WARNING,
-              "Received response with the local TIMEOUT status, discarding");
-        } else if (response.seqNum !=
-                       ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET &&
-                   !pendingAcks.resolve(response.seqNum,
-                                        response.commandType)) {
-          // Late (already reported as TIMEOUT), duplicate, or not ours.
-          LOG(LogLevel::OP_DEBUG,
-              "Response matches no pending command, discarding");
-        } else {
-          responseQueue.push(response, tagged.transportID);
-        }
+      if (response.seqNum != ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET &&
+          !pendingAcks.resolve(response.seqNum, response.commandType)) {
+        // Late (already reported as TIMEOUT), duplicate, or not ours.
+        LOG(LogLevel::OP_DEBUG,
+            "Response matches no pending command, discarding");
       } else {
-        LOG(LogLevel::OP_ERROR, "Failed to deserialize response");
+        responseQueue.push(response, tagged.transportID);
       }
     } else if (frameType == ProtocolConstants::FrameType::TELEMETRY) {
-      Telemetry telemetry;
-      if (encoder->deserializeTelemetry(frame, telemetry)) {
-        if (telemetryCallback) {
-          telemetryCallback(telemetry, tagged.transportID,
-                            telemetryCallbackContext);
-        } else {
-          LOG(LogLevel::OP_WARNING,
-              "Telemetry received but no callback registered");
-        }
+      if (telemetryCallback) {
+        telemetryCallback(telemetry, tagged.transportID,
+                          telemetryCallbackContext);
       } else {
-        LOG(LogLevel::OP_ERROR, "Failed to deserialize telemetry");
-      }
-    } else if (frameType == ProtocolConstants::FrameType::SETTING) {
-      SettingsData setting;
-      if (encoder->deserializeSetting(tagged.frame, setting)) {
-        if (settingCallback) {
-          settingCallback(setting, tagged.transportID, settingCallbackContext);
-        } else {
-          LOG(LogLevel::OP_WARNING,
-              "Setting received but no callback registered");
-        }
-      } else {
-        LOG(LogLevel::OP_ERROR, "Failed to deserialize setting");
+        LOG(LogLevel::OP_WARNING,
+            "Telemetry received but no callback registered");
       }
     } else {
-      LOG(LogLevel::OP_WARNING, "Received frame with invalid type, discarding");
+      if (settingCallback) {
+        settingCallback(setting, tagged.transportID, settingCallbackContext);
+      } else {
+        LOG(LogLevel::OP_WARNING,
+            "Setting received but no callback registered");
+      }
     }
   }
 
