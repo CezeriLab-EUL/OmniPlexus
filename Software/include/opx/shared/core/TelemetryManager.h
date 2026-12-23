@@ -23,8 +23,9 @@
  * enabled source whose trigger fires.
  *
  * Values are sent with CommunicationManager::dispatchTelemetry(), so
- * through the default transport only, not to every transport. The result
- * isn't checked: a value whose send failed still counts as sent.
+ * through the default transport only, not to every transport. A value
+ * whose send failed still counts as sent, so it isn't retried until its
+ * trigger fires again; sendOne() and sendAll() report the failure.
  *
  * @par Threads
  * It has no lock. OpxDevice calls send() from update() in `loop()`, and its
@@ -137,13 +138,16 @@ private:
     }
   }
 
-  void doSend(TelemetryEntry &entry) const {
+  // Returns whether the send worked. A failed send still counts as sent, so
+  // send() doesn't retry it on every call.
+  bool doSend(TelemetryEntry &entry) const {
     if (!commManager)
-      return;
-    commManager->dispatchTelemetry(entry.current);
+      return false;
+    const bool sent = commManager->dispatchTelemetry(entry.current);
     entry.lastSent = entry.current;
     entry.lastSentTimeMs = clock->millis();
     entry.dirty = false;
+    return sent;
   }
 
 public:
@@ -265,9 +269,9 @@ public:
    * with this value, and a PERIODIC interval restarts.
    *
    * @param sourceID The source's ID.
-   * @return true if the ID is registered and has a value, whether or not
-   *         the send worked; false, with a warning, if the ID isn't
-   *         registered or its value was never updated.
+   * @return true if the value was sent; false if the send failed, or, with
+   *         a warning, if the ID isn't registered or its value was never
+   *         updated.
    */
   bool sendOne(uint16_t sourceID) {
     const int16_t idx = findIndex(sourceID);
@@ -279,8 +283,7 @@ public:
       LOG(LogLevel::OP_WARNING, "sendOne: telemetry source has no value yet");
       return false;
     }
-    doSend(entries[idx]);
-    return true;
+    return doSend(entries[idx]);
   }
 
   /**
@@ -288,14 +291,21 @@ public:
    *        including disabled ones.
    *
    * Sources never updated are skipped.
+   *
+   * @return true if every send worked, including when there was nothing to
+   *         send; false if any failed.
    */
-  void sendAll() {
+  bool sendAll() {
+    bool allSent = true;
     for (uint8_t i = 0; i < MAX_TELEMETRY_SOURCES; i++) {
       if (entries[i].active &&
           entries[i].current.getType() != ValueType::EMPTY) {
-        doSend(entries[i]);
+        if (!doSend(entries[i])) {
+          allSent = false;
+        }
       }
     }
+    return allSent;
   }
 
   /**

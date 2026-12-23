@@ -519,13 +519,12 @@ void OpxDevice::onAnySettingChanged(SettingsManager::SettingChangedCallback cb,
   ensureSettingsManager();
   settingsManager->onAnySettingChanged(cb, context);
 }
-void OpxDevice::broadcastAllSettings() {
-  if (settingsManager)
-    settingsManager->broadcastAll();
+bool OpxDevice::broadcastAllSettings() {
+  // No settings manager means no settings registered: nothing to send.
+  return settingsManager ? settingsManager->broadcastAll() : true;
 }
-void OpxDevice::broadcastOneSetting(uint16_t settingID) {
-  if (settingsManager)
-    settingsManager->broadcastOne(settingID);
+bool OpxDevice::broadcastOneSetting(uint16_t settingID) {
+  return settingsManager ? settingsManager->broadcastOne(settingID) : false;
 }
 const SettingsData *OpxDevice::getSetting(uint16_t settingID) const {
   if (!settingsManager)

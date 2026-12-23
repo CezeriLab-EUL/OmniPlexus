@@ -231,8 +231,21 @@ public:
                              void *context = nullptr);
   void onAnySettingChanged(SettingsManager::SettingChangedCallback cb,
                            void *context = nullptr);
-  void broadcastAllSettings();
-  void broadcastOneSetting(uint16_t settingID);
+  /**
+   * @brief Sends every registered setting's value through every transport.
+   *
+   * @return true if every send worked, including when no setting is
+   *         registered; false if any failed.
+   */
+  bool broadcastAllSettings();
+  /**
+   * @brief Sends one setting's value through every transport.
+   *
+   * @param settingID The setting's ID.
+   * @return true if every send worked; false if any failed or the setting
+   *         isn't registered.
+   */
+  bool broadcastOneSetting(uint16_t settingID);
   const SettingsData *getSetting(uint16_t settingID) const;
 
   // ── Forwarding

@@ -148,34 +148,41 @@ public:
   /**
    * @brief Sends every setting's value through every transport.
    *
-   * Send failures aren't reported.
+   * @return true if every send worked, including when no setting is
+   *         registered; false if any failed or there is no
+   *         CommunicationManager.
    */
-  void broadcastAll() {
+  bool broadcastAll() {
     if (!commManager)
-      return;
+      return false;
+    bool allSent = true;
     for (uint8_t i = 0; i < MAX_SETTINGS; i++) {
       if (!entries[i].active)
         continue;
-      commManager->dispatchSettingToAll(entries[i].current);
+      if (!commManager->dispatchSettingToAll(entries[i].current)) {
+        allSent = false;
+      }
     }
+    return allSent;
   }
 
   /**
    * @brief Sends one setting's value through every transport.
    *
-   * Logs a warning for an unregistered ID. Send failures aren't reported.
-   *
    * @param settingID The setting's ID.
+   * @return true if every send worked; false if any failed, there is no
+   *         CommunicationManager, or, with a warning, the ID isn't
+   *         registered.
    */
-  void broadcastOne(uint16_t settingID) {
+  bool broadcastOne(uint16_t settingID) {
     if (!commManager)
-      return;
+      return false;
     const int16_t idx = findIndex(settingID);
     if (idx < 0) {
       LOG(LogLevel::OP_WARNING, "broadcastOne: unregistered setting");
-      return;
+      return false;
     }
-    commManager->dispatchSettingToAll(entries[idx].current);
+    return commManager->dispatchSettingToAll(entries[idx].current);
   }
 
   /**
@@ -188,10 +195,10 @@ public:
    * @param value The new value.
    * @param broadcast true to also send the new value through every
    *        transport.
-   * @return true if the value was stored, even if the broadcast failed;
-   *         false if the ID isn't registered (with a warning), or if
-   *         `broadcast` is set and there is no CommunicationManager (the
-   *         value is stored anyway).
+   * @return true if the value was stored and, with `broadcast`, every send
+   *         worked; false if the ID isn't registered (with a warning), or if
+   *         `broadcast` is set and a send failed or there is no
+   *         CommunicationManager (the value is stored anyway).
    */
   bool update(uint16_t settingID, const ValueSource &value,
               bool broadcast = false) {
@@ -206,7 +213,7 @@ public:
     if (broadcast) {
       if (!commManager)
         return false;
-      commManager->dispatchSettingToAll(entries[idx].current);
+      return commManager->dispatchSettingToAll(entries[idx].current);
     }
 
     return true;

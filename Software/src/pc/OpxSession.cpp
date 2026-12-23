@@ -455,14 +455,13 @@ void OpxSession::onAnySettingChanged(SettingsManager::SettingChangedCallback cb,
   settingsManager->onAnySettingChanged(cb, context);
 }
 
-void OpxSession::broadcastAllSettings() {
-  if (settingsManager)
-    settingsManager->broadcastAll();
+bool OpxSession::broadcastAllSettings() {
+  // No settings manager means no settings registered: nothing to send.
+  return settingsManager ? settingsManager->broadcastAll() : true;
 }
 
-void OpxSession::broadcastOneSetting(uint16_t settingID) {
-  if (settingsManager)
-    settingsManager->broadcastOne(settingID);
+bool OpxSession::broadcastOneSetting(uint16_t settingID) {
+  return settingsManager ? settingsManager->broadcastOne(settingID) : false;
 }
 
 const SettingsData *OpxSession::getSetting(uint16_t settingID) const {
