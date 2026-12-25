@@ -24,12 +24,15 @@
  *
  * Other devices read settings with GET_SETTING_<name> or GET_ALL_SETTINGS
  * commands and change them with SET_SETTING_<name> commands; the facades
- * pass those to handleCommand(). Your code changes them with update().
+ * pass those to handleCommand(), which also answers with a response when
+ * the sender asks for one (the generated controllers' set functions do).
+ * Your code changes them with update().
  *
  * When a received SET_SETTING_<name> command stores a value, the setting's
  * own change callback (not on AVR) and then the onAnySettingChanged()
- * callback run. update() runs no callbacks. A setting keeps the type it was
- * registered with: values of another type are refused.
+ * callback run, after the response is sent. update() runs no callbacks. A
+ * setting keeps the type it was registered with: values of another type are
+ * refused.
  *
  * @par Threads
  * It has no lock. OpxDevice runs handleCommand() and the callbacks in
@@ -41,10 +44,11 @@
 class SettingsManager {
 public:
   /// Called by handleCommand() after a received SET_SETTING_<name> command
-  /// stores a value, even if the value didn't change: in OpxDevice::update()
-  /// or on OpxSession's processing thread. `settingID` is the setting,
-  /// `newValue` its new value (valid only during the call), and `context`
-  /// the pointer given with the callback.
+  /// stores a value (and after its response is sent), even if the value
+  /// didn't change: in OpxDevice::update() or on OpxSession's processing
+  /// thread. `settingID` is the setting, `newValue` its new value (valid
+  /// only during the call), and `context` the pointer given with the
+  /// callback.
   using SettingChangedCallback = void (*)(uint16_t settingID,
                                           const ValueSource &newValue,
                                           void *context);
@@ -89,6 +93,21 @@ private:
     } else {
       commManager->dispatchSetting(setting, transportID);
     }
+  }
+
+  // Sends the response the sender asked for (seqNum != 0) and returns
+  // `status`, so each handleCommand() path can end with it.
+  ProtocolConstants::ResponseStatus
+  respond(const Command &cmd, uint8_t seqNum, uint8_t transportID,
+          ProtocolConstants::ResponseStatus status) const {
+    if (seqNum != ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET && commManager) {
+      CommandResponse response;
+      response.seqNum = seqNum;
+      response.commandType = cmd.commandType;
+      response.status = status;
+      commManager->sendResponse(response, transportID);
+    }
+    return status;
   }
 
   void fireCallbacks(uint16_t settingID, const ValueSource &newValue,
@@ -241,21 +260,34 @@ public:
    * - GET_ALL_SETTINGS sends every setting's value back.
    * - GET_SETTING_<name> sends that setting's value back.
    * - SET_SETTING_<name> stores the command's parameter, sends the stored
-   *   value back as confirmation, then runs the change callbacks, even if
-   *   the value didn't change.
+   *   value back as confirmation, sends the response (see below), then runs
+   *   the change callbacks, even if the value didn't change.
    *
    * A SET_SETTING_ value whose type isn't the setting's registered type
    * (the manifest gives the command a different type) is refused with a
-   * warning: nothing is stored or sent back, and no callback runs.
+   * warning: nothing is stored, no value is sent back, and no callback runs.
+   *
+   * If the sender asked for a response (`seqNum` isn't
+   * ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET, as with the generated
+   * controllers' set functions), it gets one with the returned status, for
+   * refused commands too. That resolves its pending ACK.
    *
    * @param cmd The command.
    * @param transportID The transport it came from; answers are sent there
    *        (ProtocolConstants::TRANSPORT_ID_DEFAULT: the default transport).
-   * @return true if it was handled; false, with a warning, if it isn't a
-   *         settings command, the setting isn't registered, or a set
-   *         command's value has the wrong type.
+   * @param seqNum The command's `seqNum`; 0 (the default) sends no response.
+   * @return What happened, also sent as the response:
+   *         - ResponseStatus::OK: a set command's value was stored, or a get
+   *           command's value(s) were sent back.
+   *         - ResponseStatus::INVALID_PARAMS: a set command's value has the
+   *           wrong type (with a warning).
+   *         - ResponseStatus::UNKNOWN_COMMAND_TYPE: the setting isn't
+   *           registered, or it isn't a settings command (with a warning).
    */
-  bool handleCommand(const Command &cmd, uint8_t transportID) {
+  ProtocolConstants::ResponseStatus
+  handleCommand(const Command &cmd, uint8_t transportID,
+                uint8_t seqNum = ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET) {
+    using ProtocolConstants::ResponseStatus;
     const uint16_t cmdType = cmd.commandType;
 
     if (cmdType == ProtocolConstants::GET_ALL_SETTINGS_COMMAND) {
@@ -264,7 +296,7 @@ public:
           continue;
         doDispatch(entries[i].current, transportID);
       }
-      return true;
+      return respond(cmd, seqNum, transportID, ResponseStatus::OK);
     }
 
     const uint8_t localID = cmdType & 0xFF;
@@ -276,7 +308,8 @@ public:
 
     if (!isSettingGet && !isSettingSet) {
       LOG(LogLevel::OP_WARNING, "handleCommand: invalid command type");
-      return false;
+      return respond(cmd, seqNum, transportID,
+                     ResponseStatus::UNKNOWN_COMMAND_TYPE);
     }
 
     const uint16_t settingID =
@@ -285,24 +318,26 @@ public:
     const int16_t idx = findIndex(settingID);
     if (idx < 0) {
       LOG(LogLevel::OP_WARNING, "handleCommand: unregistered setting ID");
-      return false;
+      return respond(cmd, seqNum, transportID,
+                     ResponseStatus::UNKNOWN_COMMAND_TYPE);
     }
 
     if (isSettingGet) {
       doDispatch(entries[idx].current, transportID);
-      return true;
+      return respond(cmd, seqNum, transportID, ResponseStatus::OK);
     }
 
     if (!hasRegisteredType(idx, cmd.params[0])) {
       LOG(LogLevel::OP_WARNING,
           "handleCommand: value type doesn't match the setting's type");
-      return false;
+      return respond(cmd, seqNum, transportID, ResponseStatus::INVALID_PARAMS);
     }
 
     static_cast<ValueSource &>(entries[idx].current) = cmd.params[0];
     doDispatch(entries[idx].current, transportID);
+    respond(cmd, seqNum, transportID, ResponseStatus::OK);
     fireCallbacks(settingID, entries[idx].current, idx);
-    return true;
+    return ResponseStatus::OK;
   }
 
   /**

@@ -874,15 +874,29 @@ void OpxDevice::commandBridge(const Command &cmd, const uint8_t &seqNum,
     return;
   }
 
-  if (device->settingsManager) {
-    const uint8_t category = (cmd.commandType >> 8) & 0x07;
-    const bool isSettingCmd =
-        (category == 0x2 || category == 0x3) ||
-        cmd.commandType == ProtocolConstants::GET_ALL_SETTINGS_COMMAND;
-    if (isSettingCmd) {
-      device->settingsManager->handleCommand(cmd, sourceTransportID);
+  // Setting commands never reach the command handler. The settings manager
+  // answers them, including the response the sender asks for (seqNum != 0);
+  // without one no setting is registered, so the answer is
+  // UNKNOWN_COMMAND_TYPE.
+  const uint8_t category = (cmd.commandType >> 8) & 0x07;
+  const bool isSettingCmd =
+      (category == 0x2 || category == 0x3) ||
+      cmd.commandType == ProtocolConstants::GET_ALL_SETTINGS_COMMAND;
+  if (isSettingCmd) {
+    if (device->settingsManager) {
+      device->settingsManager->handleCommand(cmd, sourceTransportID, seqNum);
       return;
     }
+    LOG(LogLevel::OP_WARNING,
+        "OpxDevice: setting command received, but no setting is registered");
+    if (seqNum != ProtocolConstants::SEQ_NUM_FIRE_AND_FORGET && device->cm) {
+      CommandResponse response;
+      response.seqNum = seqNum;
+      response.commandType = cmd.commandType;
+      response.status = ProtocolConstants::ResponseStatus::UNKNOWN_COMMAND_TYPE;
+      device->cm->sendResponse(response, sourceTransportID);
+    }
+    return;
   }
 
   if (device->commandHandler) {
